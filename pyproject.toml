@@ -60,6 +60,13 @@ dependencies = [
 stt-whisper = [
     "faster-whisper==1.2.1",
 ]
+# uv sync --extra tts-piper : offline neural voice (grace/feedback/tts.py, tts.engine: piper).
+# cp39-abi3-win_amd64 wheel; needs onnxruntime>=1,<2 (shares the pinned 1.23.2) + pathvalidate
+# 3.3.1. GPL-3.0-or-later (optional, never imported unless tts.engine is piper). Voice model:
+# scripts/fetch_models.py --piper (LJSpeech, public domain).
+tts-piper = [
+    "piper-tts==1.8.0",
+]
 
 [dependency-groups]
 dev = [
