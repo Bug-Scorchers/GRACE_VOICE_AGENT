@@ -7,6 +7,8 @@
     uv run python scripts/fetch_models.py --whisper       # + faster-whisper base (needs
                                                           #   uv sync --extra stt-whisper)
     uv run python scripts/fetch_models.py --moonshine tiny-streaming  # another Moonshine size
+    uv run python scripts/fetch_models.py --piper         # + Piper voice for tts.engine: piper
+                                                          #   (needs uv sync --extra tts-piper)
 
 Files that are already present with the right hash are skipped. A hash mismatch is an error
 (the file is not replaced silently). Everything lands in models/ (git-ignored).
@@ -89,6 +91,7 @@ def fetch_whisper(size: str, models_dir: Path = MODELS_DIR) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "GRACE").splitlines()[0])
     parser.add_argument("--demo-wakeword", action="store_true", help="also the hey_jarvis model")
+    parser.add_argument("--piper", action="store_true", help="also the Piper voice (63 MB)")
     parser.add_argument("--whisper", nargs="?", const="base", default=None, metavar="SIZE",
                         help="also faster-whisper (default size: base)")  # fmt: skip
     parser.add_argument("--moonshine", action="append", default=[], metavar="ARCH",
@@ -97,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     groups = set(REQUIRED_GROUPS) | ({"wakeword-demo"} if args.demo_wakeword else set())
+    if args.piper:
+        groups.add("tts-piper")
     failures = 0
     for f in MODEL_FILES:
         if f.group not in groups:
