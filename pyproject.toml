@@ -11,7 +11,7 @@ dependencies = [
     "pyautogui==0.9.54",
     "pyperclip==1.8.2",
     "keyboard==0.13.5 ; sys_platform == 'win32'",
-    # tts.py
+    # grace/feedback/tts.py: SAPI voices (its SpVoice is driven asynchronously; see there)
     "pyttsx3==2.90",
     # grace/input/audio.py (mic stream; M5 removed SpeechRecognition + PyAudio)
     "sounddevice==0.4.6",
@@ -107,7 +107,6 @@ line-length = 100
 extend-exclude = [
     "main.py",
     "screen_reader.py",
-    "tts.py",
     "tesseract_check.py",
     "test_screen_reader.py",
 ]

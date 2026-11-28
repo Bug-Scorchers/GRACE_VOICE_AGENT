@@ -115,9 +115,10 @@ class GraceVoiceAgent:
         ``on_pending(label | None)``: a risky action started / stopped waiting for confirmation.
         """
         if tts is None:
-            from tts import TextToSpeech
+            from grace.config import TtsSettings
+            from grace.feedback.tts import create_speech
 
-            tts = TextToSpeech()
+            tts, _ = create_speech(TtsSettings())
         if screen_reader is None:
             from screen_reader import ScreenReader
 
