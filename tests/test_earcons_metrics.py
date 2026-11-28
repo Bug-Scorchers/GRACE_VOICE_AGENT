@@ -52,6 +52,16 @@ def test_unknown_earcon_is_a_programming_error() -> None:
         FakeEarcons().play("trumpet")
 
 
+def test_voice_loop_earcons_exist_are_short_and_distinct() -> None:
+    names = ("listening", "done", "not_understood", "confirm_needed")
+    for name in names:
+        assert sum(ms for _, ms in TONES[name]) <= 250, name  # never holds up speech
+        assert all(37 <= f <= 32767 for f, _ in TONES[name])  # winsound.Beep's range
+    assert len({TONES[n] for n in names}) == len(names)
+    assert TONES["not_understood"][0][0] > TONES["not_understood"][-1][0]  # falling
+    assert TONES["confirm_needed"][0][0] < TONES["confirm_needed"][-1][0]  # rising
+
+
 def test_disabled_earcons_are_silent() -> None:
     create_earcons(enabled=False).play("on")  # no sound, no error
 

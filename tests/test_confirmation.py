@@ -181,3 +181,51 @@ def test_real_thread_timer_cancels() -> None:
         time.sleep(0.01)
     assert gate.pending is None and backends.power.calls == []
     assert said[-1] == "Cancelled: shutdown was not confirmed in time."
+
+
+# --------------------------------------------------------------------------- S08: on_pending
+@pytest.fixture
+def watched() -> tuple[ConfirmationGate, list[str | None], object, list[FakeTimer]]:
+    registry, backends = create_fake_registry()
+    seen: list[str | None] = []
+    timers: list[FakeTimer] = []
+
+    def start_timer(delay, cb):  # type: ignore[no-untyped-def]
+        timers.append(FakeTimer(delay, cb))
+        return timers[-1]
+
+    gate = ConfirmationGate(
+        registry, say=lambda _: None, start_timer=start_timer, on_pending=seen.append
+    )
+    return gate, seen, backends, timers
+
+
+def test_on_pending_reports_start_and_confirm(watched) -> None:  # type: ignore[no-untyped-def]
+    gate, seen, backends, _ = watched
+    gate.request(Intent("system.restart"))
+    assert seen == ["restart"]
+    assert gate.confirm().ok and seen == ["restart", None]
+    assert backends.power.calls == ["restart"]
+
+
+def test_on_pending_reports_cancel_and_timeout(watched) -> None:  # type: ignore[no-untyped-def]
+    gate, seen, _, timers = watched
+    gate.request(Intent("system.shutdown"))
+    gate.cancel(announce=False)
+    assert seen == ["shutdown", None]
+    gate.request(Intent("system.sleep"))
+    timers[-1].callback()  # 8 s timer
+    assert seen == ["shutdown", None, "sleep", None]
+    assert not gate.cancel()  # nothing pending: no extra notification
+    assert seen[-1] is None and len(seen) == 4
+
+
+def test_a_failing_on_pending_never_blocks_confirmation() -> None:
+    registry, backends = create_fake_registry()
+
+    def boom(_: str | None) -> None:
+        raise RuntimeError("overlay gone")
+
+    gate = ConfirmationGate(registry, say=lambda _: None, start_timer=None, on_pending=boom)
+    gate.request(Intent("system.restart"))
+    assert gate.confirm().ok and backends.power.calls == ["restart"]

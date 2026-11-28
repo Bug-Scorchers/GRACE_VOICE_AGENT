@@ -4,7 +4,9 @@ risky intent -> "Confirm shutdown? Say yes or press Ctrl+Alt+Y." -> yes / hotkey
 "no", any other command, or the timeout cancels it. Only this module calls
 ``registry.execute(..., confirmed=True)``.
 
-`say` is the feedback sink (console print + TTS for now; the overlay subtitle bar in S05).
+`say` is the feedback sink (console, overlay subtitle, TTS). `on_pending(label)` is called when an
+action starts waiting (status chip "CONFIRM ...?", the confirm_needed earcon) and `on_pending(None)`
+when it stops waiting (confirmed, cancelled or timed out).
 """
 
 from __future__ import annotations
@@ -73,9 +75,11 @@ class ConfirmationGate:
         confirm_hotkey: str = "ctrl+alt+y",
         clock: Callable[[], float] = time.monotonic,
         start_timer: TimerFactory | None = start_thread_timer,
+        on_pending: Callable[[str | None], None] | None = None,
     ) -> None:
         self._registry = registry
         self._say = say
+        self._on_pending = on_pending
         self.timeout_s = timeout_s
         self.confirm_hotkey = confirm_hotkey
         self._clock = clock
@@ -109,8 +113,17 @@ class ConfirmationGate:
             self._pending = _Pending(intent, label, self._clock() + self.timeout_s, token, timer)
         prompt = f"Confirm {label}? Say yes or press {format_hotkey(self.confirm_hotkey)}."
         log.info("confirmation requested for %s", intent.name)
+        self._notify(label)
         self._say(prompt)
         return prompt
+
+    def _notify(self, label: str | None) -> None:
+        if self._on_pending is None:
+            return
+        try:
+            self._on_pending(label)
+        except Exception:  # noqa: BLE001 - feedback must never block a confirmation
+            log.exception("confirmation: on_pending failed")
 
     def _take(self) -> _Pending | None:
         """Remove and return the pending action (caller holds the lock)."""
@@ -127,6 +140,7 @@ class ConfirmationGate:
             expired = self._clock() >= self._pending.deadline
             pending = self._take()
         assert pending is not None
+        self._notify(None)
         if expired:
             self._say(f"Cancelled: {pending.label} was not confirmed in time.")
             return None
@@ -139,6 +153,8 @@ class ConfirmationGate:
     def cancel(self, *, announce: bool = True) -> bool:
         with self._lock:
             pending = self._take()
+        if pending:
+            self._notify(None)
         if pending and announce:
             self._say(f"Cancelled {pending.label}.")
         return pending is not None
@@ -155,6 +171,7 @@ class ConfirmationGate:
             if token is None and self._clock() < p.deadline:
                 return False
             self._take()
+        self._notify(None)
         self._say(f"Cancelled: {p.label} was not confirmed in time.")
         return True
 
