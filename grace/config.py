@@ -113,6 +113,32 @@ class RuntimeSettings(_Section):
     cpu_sample_s: float = Field(60.0, ge=5.0, le=3600.0)
 
 
+class UiSettings(_Section):
+    """Overlay look (accessibility). The overlay itself is switched with ``runtime.overlay``."""
+
+    theme: Literal["dark", "high_contrast"] = "dark"
+    text_scale: float = Field(1.0, ge=0.75, le=3.0)  # every overlay font + button size
+    subtitle_position: Literal["bottom", "top"] = "bottom"
+    chip_corner: Literal["bottom_right", "bottom_left", "top_right", "top_left"] = "bottom_right"
+    subtitle_lines: int = Field(2, ge=1, le=4)  # most lines on screen; long replies are paged
+    fade_ms: int = Field(400, ge=0, le=3000)  # subtitle fade-out duration
+    reading_wpm: int = Field(180, ge=60, le=600)  # how long each page of a long reply stays
+
+
+class TtsSettings(_Section):
+    """Spoken replies (grace/feedback/tts.py). The mic hotkey, push-to-talk and panic stop
+    interrupt speech."""
+
+    enabled: bool = True
+    engine: Literal["sapi", "piper"] = "sapi"  # piper needs: uv sync --extra tts-piper
+    voice: str | None = "zira"  # SAPI voice name contains this (case-insensitive); None = default
+    rate_wpm: int = Field(170, ge=80, le=400)
+    volume: float = Field(1.0, ge=0.0, le=1.0)
+    piper_model: str = "models/piper/en_US-ljspeech-medium.onnx"  # relative to the repo root
+    piper_length_scale: float = Field(1.0, ge=0.5, le=2.0)  # < 1 faster, > 1 slower
+    max_queued: int = Field(4, ge=1, le=20)  # replies waiting to be spoken; the oldest is dropped
+
+
 class InferenceSettings(_Section):
     # 4 on the i5-12450H (P-cores only), 6 on the Ryzen 5 5500U. Never logical-thread counts.
     threads: int = Field(4, ge=1, le=8)
@@ -418,6 +444,8 @@ class Settings(_Section):
     demo_mode: bool = False  # S10 demo mode; does not change the LLM router (cloud only)
     hotkeys: HotkeySettings = Field(default_factory=HotkeySettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
+    ui: UiSettings = Field(default_factory=UiSettings)
+    tts: TtsSettings = Field(default_factory=TtsSettings)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)
     audio: AudioSettings = Field(default_factory=AudioSettings)
     wakeword: WakeWordSettings = Field(default_factory=WakeWordSettings)
