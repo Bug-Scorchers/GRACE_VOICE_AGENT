@@ -66,6 +66,8 @@ IMPORTS: tuple[tuple[str, str, bool], ...] = (
     ("grace.core.bus", "grace (event bus)", False),
     ("grace.input.hotkeys", "grace (hotkeys)", False),
     ("grace.ui.overlay", "grace (overlay)", False),
+    ("grace.ui.view_model", "grace (overlay view-model)", False),
+    ("grace.feedback.tts", "grace (text to speech)", False),
     ("grace.runtime", "grace (runtime)", False),
     ("onnxruntime", "onnxruntime", False),
     ("openwakeword", "openwakeword", False),
@@ -703,6 +705,58 @@ def _check_moonshine(arch: str) -> Result:
     )
 
 
+def check_tts(settings_path: Path | None = None, env_path: Path | None = None) -> list[Result]:
+    """The voice GRACE will speak with (nothing is spoken), and Piper if it is chosen or installed.
+    Piper problems are WARN: GRACE falls back to the SAPI voices."""
+    from grace.feedback.tts import list_voices, pick_voice, piper_installed, piper_problem
+    from grace.models import MODEL_FILES, MODELS_DIR, resolve
+
+    settings = _load_settings_quietly(settings_path, env_path)
+    if settings is None:
+        return [Result("text to speech", NOT_CONFIGURED, "settings.yaml invalid (see above)")]
+    tts = settings.tts
+    if not tts.enabled:
+        return [Result("text to speech", NOT_CONFIGURED, "off (tts.enabled: false)")]
+    results: list[Result] = []
+    if not IS_WINDOWS:
+        results.append(Result("tts sapi", WARN, "SAPI voices need Windows; GRACE stays silent"))
+    else:
+        names = list_voices()
+        chosen = pick_voice(names, tts.voice)
+        if not names:
+            results.append(Result("tts sapi", FAIL, "no SAPI voices installed"))
+        else:
+            voice = names[chosen] if chosen is not None else f"Windows default ({names[0]})"
+            if tts.voice and chosen is None:
+                voice += f"; no voice matches {tts.voice!r}"
+            results.append(
+                Result("tts sapi", PASS, f"{len(names)} voices; using {voice}, {tts.rate_wpm} wpm")
+            )
+    model = resolve(tts.piper_model)
+    if tts.engine == "piper" or piper_installed():
+        why = piper_problem(model)
+        selected = "selected" if tts.engine == "piper" else "installed, not selected (tts.engine)"
+        if why is not None:
+            status = WARN if tts.engine == "piper" else NOT_CONFIGURED
+            results.append(Result("tts piper", status, f"{why}; SAPI is used instead"))
+        else:
+            pinned = {f.path: f.sha256 for f in MODEL_FILES if f.group == "tts-piper"}
+            try:
+                rel = model.relative_to(MODELS_DIR).as_posix()
+            except ValueError:
+                rel = ""
+            if rel in pinned and sha256(model) != pinned[rel]:
+                results.append(Result("tts piper", FAIL, f"{model.name}: hash mismatch"))
+            else:
+                note = "hash ok" if rel in pinned else "custom voice (not hash-pinned)"
+                results.append(Result("tts piper", PASS, f"{selected}; {model.name} {note}"))
+    else:
+        results.append(
+            Result("tts piper", NOT_CONFIGURED, "optional: uv sync --extra tts-piper (GPL-3.0)")
+        )
+    return results
+
+
 # ---------------------------------------------------------------- runner
 
 
@@ -724,6 +778,7 @@ def run_checks(hardware: bool = True, network: bool = True) -> list[Result]:
         check_vad,
         check_wakeword,
         check_stt,
+        check_tts,
     ]
     if hardware:
         checks += [
