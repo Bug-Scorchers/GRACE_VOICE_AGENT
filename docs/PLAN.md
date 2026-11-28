@@ -2,7 +2,7 @@
 
 > Source of truth for anyone (human or coding agent) working on this repo.
 > Coding agents: read this file fully before starting any session.
-> Last updated: 2026-11-20
+> Last updated: 2026-11-29
 
 ## 1. What GRACE is
 
@@ -56,6 +56,13 @@ Rules that follow from the hardware:
    - status chip, bottom-right: mic, gesture, current recognised gesture name, provider in use;
    - amended 2026-11-23 (docs/additions.md A-001): a small clickable mic on/off button beside the
      chip. It is the only window that takes clicks, and it never takes keyboard focus.
+   - S08 (2026-11-29): the chip also shows the wake-word state (armed / heard / off) and a pending
+     risky action (`CONFIRM SHUTDOWN? Ctrl+Alt+Y`), and pulses when the wake word fires; subtitles
+     are at most 2 lines and page long replies. Position (any corner, subtitle top/bottom), text
+     size and a high-contrast theme are settings (`ui:`). Look and layout rules live in the pure
+     `grace/ui/view_model.py`. TTS (`grace/feedback/tts.py`) is one thread with a queue; the mic
+     hotkey / button, push-to-talk and panic interrupt it. Piper is the optional `[tts-piper]`
+     extra (GPL-3.0-or-later; LJSpeech voice, public domain).
 4. **Offline-first.** Wake word, English STT, gestures and all fixed commands work with no network.
 5. **Risky actions** (shutdown, restart, close-all, send message) need exact phrasing **and**
    confirmation. No substring matching may trigger them.

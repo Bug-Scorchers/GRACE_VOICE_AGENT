@@ -58,7 +58,11 @@ do not edit it by hand.
 uv run python scripts/fetch_models.py               # Silero VAD, wake-word features, Moonshine
 uv sync --extra stt-whisper                         # optional: Hindi / accurate dictation offline
 uv run python scripts/fetch_models.py --whisper     # ...and its faster-whisper model
+uv sync --extra tts-piper                           # optional: offline neural voice (GPL-3.0)
+uv run python scripts/fetch_models.py --piper       # ...and its voice (63 MB, public domain)
 ```
+   `uv sync` keeps only the extras you name, so list every extra you use in one command
+   (e.g. `uv sync --extra stt-whisper --extra tts-piper`).
 
    Check the environment (opens the mic and camera briefly; add `--no-hardware` to skip them):
 ```powershell
@@ -130,9 +134,37 @@ Every hotkey can be changed in the `hotkeys:` section of `settings.yaml`; start-
 wake word and the overlay are in `runtime:`. A short tone confirms each toggle.
 
 There is no camera window. The only UI is a transparent overlay that never takes focus and lets
-clicks pass through: a subtitle bar at the bottom centre (what GRACE heard and answered; it fades
-after 4 s) and a status chip at the bottom right (mic, gestures and the current gesture, e.g.
-`Gesture: SCROLL`, plus the LLM provider). Ctrl+C in the console quits; so does saying "exit".
+clicks pass through. Ctrl+C in the console quits; so does saying "exit".
+
+- **Subtitle bar** (bottom centre): what you are saying in grey italics while you speak, what
+  GRACE heard in white, its reply in the accent colour. At most two lines (`ui.subtitle_lines`);
+  a longer answer pages through, each page long enough to read, so nothing is cut off. It fades
+  4 s after the last page (`runtime.subtitle_fade_s`) and moves aside so it never covers the chip.
+- **Status chip** (bottom right): `Mic on/off`, `Wake armed` (waiting for the wake word) / `heard`
+  (follow-ups need no wake word) / `off`, `Gesture: SCROLL` (the gesture recognised now), flags
+  (`PUSH-TO-TALK`, `LISTENING`, `DICTATION`, `CONFIRM SHUTDOWN? Ctrl+Alt+Y`) and the assistant in
+  use: `Local` or `Cloud: groq`. Its outline pulses twice when the wake word fires.
+- **History panel** (Ctrl+Alt+H): the last 10 turns, next to the chip.
+
+Sounds: a rising / falling tone for each toggle, a two-note "listening" tone after the wake word,
+a short "done" blip when a spoken command ran, a low falling "not understood", and a rising
+three-note "confirmation needed" before a risky action. `runtime.earcons: false` silences them.
+
+GRACE speaks its replies on its own thread, one after another (`tts:` in `settings.yaml`; Windows
+voice Zira by default, `uv run python -m grace --list-voices` lists them). **Ctrl+Alt+M (or the
+mic button), push-to-talk and Ctrl+Alt+Q stop it talking at once**; GRACE does not listen while it
+talks, so this is how to interrupt a long answer. For an offline neural voice set
+`tts.engine: piper` after installing the `tts-piper` extra (see Installation); without it GRACE
+falls back to the Windows voice.
+
+Accessibility (`ui:` in `settings.yaml`): `theme: high_contrast` (opaque black, white outlines,
+yellow replies), `text_scale` (0.75-3, also enlarges the buttons), `subtitle_position: top`,
+`chip_corner: top_left` (or any corner; the buttons and history follow the chip). Preview any
+combination without a mic or camera:
+
+```bash
+uv run python scripts/overlay_demo.py --theme high_contrast --text-scale 1.5 --corner top_left
+```
 
 Try hand gestures on their own (console prints the recognised gesture):
 
@@ -395,7 +427,7 @@ GRACE reads two files from the repository root. Both are git-ignored and both ar
 | File | Holds | Template |
 |---|---|---|
 | `.env` | API keys only: `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `TAVILY_API_KEY` | `.env.example` |
-| `settings.yaml` | Hotkeys, audio/gesture thresholds, wake word model path, language, `demo_mode`, `inference.threads`, LLM provider order and timeouts | `settings.example.yaml` (every option documented inline) |
+| `settings.yaml` | Hotkeys, audio/gesture thresholds, wake word model path, language, `demo_mode`, `inference.threads`, LLM provider order and timeouts, overlay look (`ui:`), speech (`tts:`) | `settings.example.yaml` (every option documented inline) |
 
 - **Every key is optional.** Wake word, English STT, gestures and fixed commands work offline. A
   missing key disables that cloud provider; startup logs one line per disabled provider.
@@ -422,7 +454,10 @@ GRACE Voice Agent is built with a modular architecture consisting of:
    commands and replies: grammar, then follow-ups (`grace/intent/dialogue.py`), then the LLM
    router (`grace/intent/router.py`, providers in `providers.py`, tool schema generated from the
    registry in `tools.py`)
-2. **Text-to-Speech Module**: Provides voice output
+2. **Feedback** (`grace/feedback/`): `tts.py` speaks replies on one thread with a queue (SAPI via
+   pyttsx3, or Piper), interruptible within ~0.1 s; `earcons.py` plays the short tones. The
+   overlay's look and layout rules are a pure view-model (`grace/ui/view_model.py`) that
+   `grace/ui/overlay.py` renders
 3. **Command grammar** (`grace/intent/grammar.py`): turns a whole utterance into an Intent; no
    keyword-contains matching
 4. **Action registry** (`grace/actions/`): the only code that touches the OS (volume via pycaw,

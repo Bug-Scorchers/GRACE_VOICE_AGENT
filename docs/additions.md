@@ -41,7 +41,9 @@ Statuses: `Pending` (wanted, not scheduled) · `Planned (SNN)` (scheduled for a 
   - The overlay must stay usable with `--no-overlay` and without PySide6; nothing outside
     `grace/ui/` may import Qt.
   - Positions are computed from the primary screen's available area, so S08 (polish) can move or
-    make buttons draggable without touching callers.
+    make buttons draggable without touching callers. S08 did: `Overlay._layout` places every
+    window with the pure rules in `grace/ui/view_model.py` (`ui.chip_corner`); buttons are not
+    draggable (see the S08 report's follow-ups).
 
 ### A-002: On-screen gesture (camera) button
 
@@ -54,8 +56,10 @@ Statuses: `Pending` (wanted, not scheduled) · `Planned (SNN)` (scheduled for a 
   `runtime.gesture_button` (default on). Green camera = on, red slash = off, red ring = gestures
   are on but the camera is missing or busy (`NO CAMERA`).
 - **Constraints for other work:**
-  - Buttons line up leftwards from the chip in `Overlay._place_buttons`; a new control is added
-    to `Overlay._buttons()` and nothing else about the layout changes.
+  - Buttons line up from the chip towards the screen centre (leftwards from a right-corner chip,
+    rightwards from a left-corner one; S08) in `Overlay._layout`; a new control is added to
+    `Overlay._buttons()` and nothing else about the layout changes. Buttons take their colours
+    from the theme (`grace/ui/view_model.py` `Theme`) and scale with `ui.text_scale`.
   - The camera is only open while gestures are on (`GestureLoop`); a button must never open or
     close it directly, only call `Runtime`.
 
