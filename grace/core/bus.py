@@ -32,6 +32,7 @@ STATE = "state"  # AppState changed [snapshot: StateSnapshot, changed: frozenset
 HEARD = "heard"  # what GRACE heard [text]
 PARTIAL = "partial"  # what GRACE is hearing, still changing [text]
 REPLY = "reply"  # what GRACE answered [text]
+WAKE = "wake"  # the wake word fired [score: float | None] (status chip pulse)
 ACTION = "action"  # an action finished [intent: Intent, result: ActionResult]
 QUIT = "quit"  # the app should exit [reason]
 ALL = "*"  # subscribe to every topic

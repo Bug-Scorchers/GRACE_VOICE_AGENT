@@ -38,6 +38,10 @@ class StateSnapshot:
     mode: Mode = "command"
     gesture: str = "OFF"  # name for the status chip ("SCROLL", "PAUSED", "NO CAMERA", ...)
     provider: str = "offline"  # LLM provider in use, for the status chip
+    # How the wake word works: "model" (openWakeWord), "text" (say runtime.wake_word), "off"
+    # (wake word disabled: every utterance is a command) or "none" (no voice input).
+    wake_mode: str = "none"
+    confirm: str = ""  # label of a risky action waiting for confirmation ("" = none)
     history_visible: bool = False
     turns: tuple[Turn, ...] = ()
 
