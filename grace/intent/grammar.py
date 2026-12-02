@@ -128,6 +128,9 @@ BUILTINS: Mapping[str, str] = {
     "amount": r"(?:by )?(?:(?P<n>\d{1,4})(?: {percent})?|(?P<small>{small})|(?P<large>{large}))",
     "scroll_amount": r"(?:(?P<n>\d{1,4})(?: times| notches| clicks)?|(?P<small>{small})"
     r"|(?P<large>{large}))",
+    # "for an hour", "for 30 minutes", "for 2 hours", "for half an hour"
+    "duration": r"for (?:(?P<dn>\d{1,4}) |an? |(?P<dhalf>half an? ))?"
+    r"(?P<dunit>minutes?|mins?|hours?|hrs?)",
 }
 
 
@@ -217,6 +220,16 @@ def _scroll(m: re.Match[str], g: Grammar) -> dict[str, Any]:
     return {"direction": m.groupdict().get("dir") or "down", "notches": _size(m, g.scroll)}
 
 
+def _duration(m: re.Match[str], g: Grammar) -> dict[str, Any]:
+    d = m.groupdict()
+    if not d.get("dunit"):
+        return {}  # no duration said: the action's default (notifications.mute_minutes)
+    per = 60 if d["dunit"].startswith("h") else 1
+    if d.get("dhalf"):
+        return {"minutes": per // 2 or 1}
+    return {"minutes": int(d["dn"] or 1) * per}
+
+
 def _hotkey(m: re.Match[str], g: Grammar) -> dict[str, Any] | None:
     keys = g.parse_keys(m.group("keys"))
     return {"keys": keys} if keys else None
@@ -284,6 +297,10 @@ RULES: tuple[Rule, ...] = (
     Rule("input.click", "{click} {det?} mouse", _click),
     Rule("input.scroll", "{scroll} <dir:updown>? {scroll_amount?}", _scroll),
     Rule("input.hotkey", "{press} {det?} <keys:text>", _hotkey),
+    # Notifications (S09): "mute notifications for an hour"
+    Rule("notifications.mute", "{mute} {det?} {notifications} {duration?}", _duration),
+    Rule("notifications.mute", "turn off {det?} {notifications} {duration?}", _duration),
+    Rule("notifications.mute", "turn {det?} {notifications} off {duration?}", _duration),
     # Apps (after shortcuts such as "open the start menu" / "open a new tab")
     Rule("apps.open", "{open} <name:text>", _open),
     Rule("apps.open", "go to <name:text>", _open),
