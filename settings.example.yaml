@@ -32,11 +32,35 @@ runtime:
   gesture_button: true        # clickable camera on/off button left of the mic button
   wake_word: listen           # spoken wake word until a wake-word model exists (see wakeword:)
   overlay: true               # subtitle bar + status chip (false = console only)
-  subtitle_fade_s: 4.0        # the subtitle fades this long after the last line
+  subtitle_fade_s: 4.0        # the last subtitle page stays this long, then fades out
   history_turns: 10           # dialogue turns kept for the history panel (Ctrl+Alt+H)
-  earcons: true               # short tones when a hotkey toggles something
+  earcons: true               # short tones: toggles, listening, done, not understood, confirm?
   metrics: true               # JSONL events in logs/metrics/ (toggles, actions, CPU, marked wrong)
   cpu_sample_s: 60.0          # how often CPU use is logged
+
+ui:
+  # Overlay look (accessibility). Subtitles: partial text grey, what GRACE heard white, its
+  # reply in the accent colour.
+  theme: dark                 # dark | high_contrast (opaque black, white outline, yellow replies)
+  text_scale: 1.0             # 0.75-3.0: every overlay font and the buttons (1.0 = 15 pt subtitles)
+  subtitle_position: bottom   # bottom | top (centred; moves aside so it never covers the chip)
+  chip_corner: bottom_right   # bottom_right | bottom_left | top_right | top_left
+  subtitle_lines: 2           # 1-4 lines on screen; longer replies are shown page by page
+  fade_ms: 400                # subtitle fade-out duration (0 = disappear at once)
+  reading_wpm: 180            # each page of a long reply stays up long enough to read at this pace
+
+tts:
+  # Spoken replies, one at a time on their own thread. Ctrl+Alt+M (mic), push-to-talk and
+  # Ctrl+Alt+Q stop GRACE talking.
+  enabled: true
+  engine: sapi                # sapi (Windows voices, pyttsx3) | piper (offline neural voice:
+                              #   uv sync --extra tts-piper; uv run python scripts/fetch_models.py --piper)
+  voice: zira                 # SAPI voice whose name contains this; null = Windows default voice
+  rate_wpm: 170               # speaking rate (SAPI)
+  volume: 1.0                 # 0.0-1.0
+  piper_model: models/piper/en_US-ljspeech-medium.onnx
+  piper_length_scale: 1.0     # Piper speed: < 1 faster, > 1 slower
+  max_queued: 4               # replies waiting to be spoken; older ones are dropped beyond this
 
 inference:
   # CPU threads for local models (speech to text). 1-8.

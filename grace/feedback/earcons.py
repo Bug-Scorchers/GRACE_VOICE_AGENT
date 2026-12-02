@@ -1,4 +1,12 @@
-"""Earcons: short tones that confirm a toggle without looking at the screen.
+"""Earcons: short tones that tell the user what GRACE is doing without looking at the screen.
+
+    toggles      on / off (mic, gestures), ptt_start / ptt_end, panic, confirm (Ctrl+Alt+Y),
+                 marked (Ctrl+Alt+X)
+    voice loop   listening (wake word heard: say the command), done (a spoken command ran),
+                 not_understood (no command matched and the assistant could not help),
+                 confirm_needed (a risky action waits for "yes" / Ctrl+Alt+Y), error
+
+Each tone is under a quarter of a second, so it never delays speech much.
 
 ``BeepEarcons.play(name)`` returns at once; a single daemon thread plays the tones with
 ``winsound.Beep`` (Windows only, no extra dependency). If several toggles arrive faster than the
@@ -20,7 +28,10 @@ log = logging.getLogger(__name__)
 TONES: dict[str, tuple[tuple[int, int], ...]] = {
     "on": ((660, 50), (990, 70)),  # rising: something turned on
     "off": ((990, 50), (660, 70)),  # falling: something turned off
-    "wake": ((740, 40), (988, 60)),  # wake word heard: say the command
+    "listening": ((740, 40), (988, 60)),  # wake word heard: say the command
+    "done": ((1175, 45),),  # a spoken command ran
+    "not_understood": ((440, 70), (330, 110)),  # low, falling: try again
+    "confirm_needed": ((660, 60), (880, 60), (1175, 80)),  # rising, like a question
     "ptt_start": ((880, 40),),
     "ptt_end": ((620, 40),),
     "panic": ((400, 90), (260, 160)),

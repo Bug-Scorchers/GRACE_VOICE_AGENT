@@ -26,7 +26,7 @@ from grace.actions import create_registry
 from grace.actions.confirmation import ConfirmationGate, Dispatcher
 from grace.intent.dialogue import READ_BEFORE_SET, Dialogue, is_undo_phrase, resolve_followup
 from grace.intent.grammar import Grammar, default_grammar
-from grace.intent.router import spoken
+from grace.intent.router import REPHRASE, spoken
 from grace.intent.types import Intent
 
 # Punctuation is only dropped together with a trailing "execute": "type Hello!" keeps its "!".
@@ -101,6 +101,8 @@ class GraceVoiceAgent:
         on_mode: Callable[[str], None] = _noop,
         on_end_session: Callable[[], None] = _noop,
         on_exit: Callable[[], None] | None = None,
+        on_cue: Callable[[str], None] = _noop,
+        on_pending: Callable[[str | None], None] = _noop,
     ) -> None:
         """Hardware-backed parts (tts, screen_reader, registry) can be injected; tests pass fakes.
         Anything not injected is created for real. ``router`` (grace.intent.router.Router)
@@ -108,12 +110,15 @@ class GraceVoiceAgent:
         ``extras`` (grace.intent.assistant.Extras) runs web search (Tavily), images (Cloudflare
         FLUX) and code analysis (router without Gemini); None disables them.
         ``on_end_session`` is called for "stop listening" (the voice pipeline closes its
-        follow-up window).
+        follow-up window). ``on_cue(name)`` plays an earcon (grace.feedback.earcons): "done"
+        once per command whose actions ran, "not_understood", "confirm_needed", "error".
+        ``on_pending(label | None)``: a risky action started / stopped waiting for confirmation.
         """
         if tts is None:
-            from tts import TextToSpeech
+            from grace.config import TtsSettings
+            from grace.feedback.tts import create_speech
 
-            tts = TextToSpeech()
+            tts, _ = create_speech(TtsSettings())
         if screen_reader is None:
             from screen_reader import ScreenReader
 
@@ -125,12 +130,21 @@ class GraceVoiceAgent:
         self.grammar = grammar or default_grammar()
         self.registry = registry if registry is not None else create_registry()
         self.confirm_hotkey = confirm_hotkey
-        self.gate = ConfirmationGate(self.registry, say=self._say, confirm_hotkey=confirm_hotkey)
+        self._on_cue = on_cue
+        self._on_pending = on_pending
+        self.gate = ConfirmationGate(
+            self.registry,
+            say=self._say,
+            confirm_hotkey=confirm_hotkey,
+            on_pending=self._pending_changed,
+        )
         self.dispatcher = Dispatcher(self.registry, self.gate, say=self._say)
         self.router = router
         self.extras = extras
         self.dialogue = dialogue if dialogue is not None else Dialogue()
         self._replies: list[str] | None = None  # what GRACE says during the current command
+        self._cued: list[str] | None = None  # earcons played during the current command
+        self._results: list[bool] = []  # ok of each registry action in the current command
         self._on_heard = on_heard
         self._on_reply = on_reply
         self._on_mode = on_mode
@@ -172,6 +186,16 @@ class GraceVoiceAgent:
         self._on_reply(message)
         self.tts.speak_async(message)
 
+    def _cue(self, name: str) -> None:
+        if self._cued is not None:
+            self._cued.append(name)
+        self._on_cue(name)
+
+    def _pending_changed(self, label: str | None) -> None:
+        self._on_pending(label)
+        if label is not None:
+            self._cue("confirm_needed")
+
     def _set_mode(self, mode: str) -> None:
         self.mode = mode
         self._on_mode(mode)
@@ -205,12 +229,15 @@ class GraceVoiceAgent:
         print(f"Processing command: '{command}'")
         self.command_history.append(command)
         text = strip_execute_word(command)
-        self._replies = []
+        self._replies, self._cued, self._results = [], [], []
         try:
             return self._route(text)
         finally:
             replies, self._replies = self._replies, None
+            cued, self._cued = self._cued, None
             self.dialogue.add(text, " ".join(replies))
+            if not cued and self._results:  # one tone per command, never on top of another
+                self._on_cue("done" if any(self._results) else "error")
 
     def _route(self, text: str) -> Any:
         intent = self.grammar.parse(text)
@@ -234,10 +261,13 @@ class GraceVoiceAgent:
         if self.gate.pending is not None:
             self.gate.cancel()  # anything else abandons a pending risky action
         if self.router is None:
+            self._cue("not_understood")
             self._say("I'm not sure how to help with that.")
             return None
         result = self.router.route(text, self.dialogue)
         if not result.intents:
+            if not result.ok:
+                self._cue("not_understood" if result.reply == REPHRASE else "error")
             self._say(result.reply)
             return result
         # A risky intent waits for confirmation, and any later command would cancel it, so it
@@ -262,6 +292,8 @@ class GraceVoiceAgent:
             return None
         before = self._read_before(intent)
         result = self.dispatcher.handle(intent)  # also app.confirm / app.cancel
+        if result is not None and intent.name in self.registry:
+            self._results.append(result.ok)
         followable = intent.name in self.registry and not self.registry.is_risky(intent.name)
         if result is not None and result.ok and followable:
             self.dialogue.record(intent, before)

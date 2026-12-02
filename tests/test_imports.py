@@ -23,7 +23,7 @@ def fresh_import(name: str) -> ModuleType:
 
 @pytest.mark.parametrize(
     "module",
-    ["tts", "screen_reader", "tesseract_check"],
+    ["screen_reader", "tesseract_check"],  # tts.py was replaced by grace/feedback/tts.py (S08)
 )
 def test_legacy_module_imports(module: str) -> None:
     assert fresh_import(module) is not None

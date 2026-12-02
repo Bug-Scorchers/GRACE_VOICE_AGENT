@@ -139,6 +139,7 @@ def test_panic_stops_everything_and_releases_the_mouse(h: Harness) -> None:
     h.executor.submit(Intent("input.click", {"button": "left", "count": 1}, source="gesture"))
     h.gate.request(Intent("system.shutdown"))
     h.b.input.calls.clear()
+    h.stopped_speech = 0  # push-to-talk above already stopped speech once
 
     h.rt.panic(9.0)
     h.executor.run_pending()
@@ -271,3 +272,31 @@ def test_button_click_path_matches_the_hotkey_path(h: Harness) -> None:
     h.earcons.played.clear()
     h.rt.toggle_mic(3.0, source="button")
     assert (h.state.mic_on, h.voice.calls, h.earcons.played) == via_hotkey
+
+
+# --------------------------------------------------------------------------- S08: interrupt speech
+def test_mic_toggle_interrupts_speech_both_ways(h: Harness) -> None:
+    h.rt.toggle_mic(1.0)
+    assert h.stopped_speech == 1
+    h.rt.toggle_mic(2.0, source="button")
+    assert h.stopped_speech == 2
+    h.rt.set_mic(True)  # already on: nothing changes, speech continues
+    assert h.stopped_speech == 2
+
+
+def test_push_to_talk_interrupts_speech(h: Harness) -> None:
+    h.rt.ptt_press(1.0)
+    assert h.stopped_speech == 1
+    h.rt.ptt_release(1.5)
+    assert h.stopped_speech == 1
+
+
+def test_a_failing_stop_speech_does_not_break_the_toggle(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+
+    def boom() -> None:
+        raise RuntimeError("tts gone")
+
+    h.rt._stop_speech = boom
+    h.rt.toggle_mic(1.0)
+    assert h.state.mic_on is False and h.earcons.played == ["off"]

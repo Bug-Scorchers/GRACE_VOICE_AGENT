@@ -4,9 +4,10 @@ No Qt and no hardware here: ``grace/__main__.py`` builds the real parts and hand
 hand in fakes. Every hotkey handler runs on the keyboard hook thread, so each one only flips
 state, wakes a worker or queues work, and returns (well under the 200 ms toggle budget).
 
-    mic on/off      state.mic_on; the voice worker opens the mic only while it is on
+    mic on/off      state.mic_on; the voice worker opens the mic only while it is on. Also
+                    stops GRACE talking (so the mic hotkey interrupts a long answer)
     gestures on/off state.gesture_on; the gesture loop opens the camera only while it is on
-    push-to-talk    one command without the wake word (works with the mic off)
+    push-to-talk    one command without the wake word (works with the mic off); stops speech
     panic stop      mic + gestures + push-to-talk off, pending gesture actions dropped, every
                     mouse button GRACE holds released, pending confirmation cancelled, speech
                     stopped. The app stays alive; turn things back on with the hotkeys.
@@ -146,6 +147,15 @@ class Runtime:
         self.state.add_turn("grace", text)
         self.bus.publish(REPLY, text=text)
 
+    def stop_speech(self) -> None:
+        """Stop GRACE talking now (TTS thread interrupts within ~50 ms; never blocks)."""
+        if self._stop_speech is None:
+            return
+        try:
+            self._stop_speech()
+        except Exception:  # noqa: BLE001
+            log.debug("stopping speech failed", exc_info=True)
+
     def _toggled(self, what: str, on: bool, source: str) -> None:
         self.earcons.play("on" if on else "off")
         self.metrics.write("toggle", what=what, on=on, source=source)
@@ -168,6 +178,7 @@ class Runtime:
     def set_mic(self, on: bool, t: float | None = None, source: str = "hotkey") -> None:
         if not self.state.update(t, mic_on=on):
             return
+        self.stop_speech()  # either way: off = "be quiet", on = "I want to talk"
         if self.voice is not None:
             if not on:
                 self.voice.cancel()
@@ -189,6 +200,7 @@ class Runtime:
 
     def ptt_press(self, t: float | None = None) -> None:
         self.state.update(t, ptt_active=True)
+        self.stop_speech()  # barge in: the voice pipeline ignores the mic while GRACE talks
         if self.voice is not None:
             self.voice.request_ptt()
         self.earcons.play("ptt_start")
@@ -212,11 +224,7 @@ class Runtime:
         self.executor.submit(Intent("input.release_all", source="hotkey"))
         if self.gate is not None:
             self.gate.cancel(announce=False)
-        if self._stop_speech is not None:
-            try:
-                self._stop_speech()
-            except Exception:  # noqa: BLE001
-                log.debug("stopping speech failed", exc_info=True)
+        self.stop_speech()
         self.earcons.play("panic")
         self.metrics.write("panic", dropped=dropped)
         log.warning("PANIC STOP: mic and gestures off, mouse released")

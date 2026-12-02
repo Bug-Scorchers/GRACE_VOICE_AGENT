@@ -244,6 +244,31 @@ def test_reachability_uses_quota_free_calls(tmp_path: Path, monkeypatch) -> None
     assert groq not in repr(results)
 
 
+def test_tts_check_disabled_and_missing_piper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    off = tmp_path / "off.yaml"
+    off.write_text("tts:\n  enabled: false\n", encoding="utf-8")
+    [result] = doctor.check_tts(off, tmp_path / ".env")
+    assert result.status == doctor.NOT_CONFIGURED
+
+    from grace.feedback import tts as tts_mod
+
+    piper = tmp_path / "piper.yaml"
+    piper.write_text("tts:\n  engine: piper\n  piper_model: models/nope.onnx\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "IS_WINDOWS", False)  # no SAPI enumeration in this test
+    monkeypatch.setattr(tts_mod, "piper_installed", lambda: True)
+    results = {r.name: r for r in doctor.check_tts(piper, tmp_path / ".env")}
+    assert results["tts sapi"].status == doctor.WARN  # not Windows
+    piper_row = results["tts piper"]
+    assert piper_row.status == doctor.WARN and "SAPI is used" in piper_row.detail
+
+
+def test_tts_and_view_model_are_imported_by_the_doctor() -> None:
+    names = {module for module, _, _ in doctor.IMPORTS}
+    assert {"grace.feedback.tts", "grace.ui.view_model"} <= names
+
+
 # --------------------------------------------------------------------------- speech to text (S06b)
 def test_moonshine_model_hashes_only_count_with_the_extra() -> None:
     with_extra = {rel for rel, _ in doctor._required_models(stt_local=True)}

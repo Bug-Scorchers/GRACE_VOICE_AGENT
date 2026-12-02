@@ -4,6 +4,7 @@
     uv run python scripts/fetch_models.py --stt-local  # + Moonshine (extra [stt-local]; also
                                                        #   fetched when the extra is installed)
     uv run python scripts/fetch_models.py --whisper    # + faster-whisper (extra [stt-whisper])
+    uv run python scripts/fetch_models.py --piper      # + Piper voice (extra [tts-piper])
 
 The doctor checks the required files, and the Moonshine files only when [stt-local] is installed.
 Paths are relative to ``MODELS_DIR``. The team's own wake-word model (wakeword.model_path) is
@@ -35,6 +36,12 @@ OWW_EMBEDDING = "openwakeword/embedding_model.onnx"
 OWW_DEMO = "openwakeword/hey_jarvis_v0.1.onnx"  # stand-in for testing before the team's model
 
 _OWW = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
+# Piper voices, pinned to one commit of rhasspy/piper-voices on Hugging Face.
+_PIPER = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/"
+    "7d1912925c997866f80a3948d2122926c87a6058/en/en_US/ljspeech/medium"
+)
+PIPER_VOICE = "piper/en_US-ljspeech-medium.onnx"  # TtsSettings.piper_model default
 _MOONSHINE = "https://download.moonshine.ai/model"
 
 # Moonshine English models: arch name -> (directory under models/moonshine, ModelArch value).
@@ -71,6 +78,21 @@ MODEL_FILES: tuple[ModelFile, ...] = (
         "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
         "wakeword",
         "Apache-2.0",
+    ),
+    # Optional (tts.engine: piper). LJSpeech dataset: public domain; model card in the repo above.
+    ModelFile(
+        PIPER_VOICE,
+        f"{_PIPER}/en_US-ljspeech-medium.onnx",
+        "6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22",
+        "tts-piper",
+        "public domain (LJSpeech)",
+    ),
+    ModelFile(
+        f"{PIPER_VOICE}.json",
+        f"{_PIPER}/en_US-ljspeech-medium.onnx.json",
+        "141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860",
+        "tts-piper",
+        "public domain (LJSpeech)",
     ),
     ModelFile(
         OWW_DEMO,

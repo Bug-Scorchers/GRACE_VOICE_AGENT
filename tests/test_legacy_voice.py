@@ -354,3 +354,71 @@ def test_stop_listening_tells_the_pipeline(agent) -> None:
     a._on_end_session = lambda: ended.append(True)
     a.handle_utterance("stop listening")
     assert ended == [True] and "Say the wake word" in a.tts.spoken[-1]
+
+
+# --------------------------------------------------------------------------- S08: earcon cues
+@pytest.fixture
+def cued():  # type: ignore[no-untyped-def]
+    registry, backends = create_fake_registry()
+    cues: list[str] = []
+    pending: list[str | None] = []
+    a = legacy_voice.GraceVoiceAgent(
+        registry=registry,
+        tts=FakeTTS(),
+        screen_reader=FakeScreenReader(),
+        on_cue=cues.append,
+        on_pending=pending.append,
+    )
+    yield a, backends, cues, pending
+    a.gate.cancel(announce=False)
+
+
+def test_done_once_per_command(cued) -> None:  # type: ignore[no-untyped-def]
+    a, _, cues, _ = cued
+    a._process_command("volume 40")
+    assert cues == ["done"]
+    a.router = FakeRouter(
+        Intent("volume.mute", {"mute": True}, source="router"),
+        Intent("apps.open", {"name": "youtube"}, source="router"),
+    )
+    a._process_command("mute it and put youtube on")
+    assert cues == ["done", "done"]  # two actions, one tone
+
+
+def test_not_understood(cued) -> None:  # type: ignore[no-untyped-def]
+    from grace.intent.router import REPHRASE
+
+    a, _, cues, _ = cued
+    a._process_command("tell me a joke")  # no router at all
+    assert cues == ["not_understood"]
+    a.router = FakeRouter(reply=REPHRASE)
+    a._process_command("blargh")
+    assert cues == ["not_understood", "not_understood"]
+    a.router = FakeRouter(reply="I can't reach an assistant right now.")
+    a._process_command("tell me a joke")
+    assert cues[-1] == "error"  # offline is not "not understood"
+
+
+def test_confirmation_needed_cue_and_pending_label(cued) -> None:  # type: ignore[no-untyped-def]
+    a, b, cues, pending = cued
+    a._process_command("shut down the computer")
+    assert cues == ["confirm_needed"] and pending == ["shutdown"]  # no "done" on top
+    a._process_command("no")
+    assert pending == ["shutdown", None] and b.power.calls == []
+
+
+def test_answers_and_dictation_play_no_tone(cued) -> None:  # type: ignore[no-untyped-def]
+    a, _, cues, _ = cued
+    a.router = FakeRouter(answer("Paris."))
+    a._process_command("what is the capital of France")
+    assert cues == []  # the spoken answer is the feedback
+    a._handle_dictate_command()
+    a._process_dictation("hello world")
+    assert cues == []
+
+
+def test_a_failed_action_plays_the_error_tone(cued) -> None:  # type: ignore[no-untyped-def]
+    a, b, cues, _ = cued
+    a.router = FakeRouter(Intent("apps.open", {}, source="router"))  # invalid: no name
+    a._process_command("open it")
+    assert cues == ["error"] and b.launcher.launched == []

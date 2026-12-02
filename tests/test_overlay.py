@@ -1,4 +1,5 @@
-"""ui/overlay.py: pure formatting, and an offscreen pytest-qt smoke test (windows marker)."""
+"""ui/overlay.py: offscreen pytest-qt smoke tests (windows marker). The pure view-model (wrapping,
+paging, fade timers, layout rules, chip text) is tested in test_overlay_view_model.py."""
 
 from __future__ import annotations
 
@@ -10,49 +11,12 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
 
-from grace.core.bus import HEARD, PARTIAL, REPLY, EventBus, qt_bridge  # noqa: E402
-from grace.core.state import AppState, StateSnapshot, Turn  # noqa: E402
-from grace.ui.overlay import (  # noqa: E402
-    BUTTON_GAP,
-    Overlay,
-    chip_html,
-    history_html,
-    subtitle_html,
-)
+from grace.core.bus import HEARD, PARTIAL, REPLY, WAKE, EventBus, qt_bridge  # noqa: E402
+from grace.core.state import AppState  # noqa: E402
+from grace.ui.overlay import BUTTON_GAP, BUTTON_SIZE, Overlay  # noqa: E402
+from grace.ui.view_model import THEMES, OverlayStyle  # noqa: E402
 
-
-# --------------------------------------------------------------------------- pure
-def test_subtitle_escapes_and_clips() -> None:
-    out = subtitle_html("type <b>bold</b> & more", "Typed.")
-    assert "&lt;b&gt;bold&lt;/b&gt; &amp; more" in out and "<b>GRACE:</b> Typed." in out
-    long = subtitle_html("x" * 500, None)
-    assert "…" in long and len(long) < 400
-
-
-def test_subtitle_reply_only() -> None:
-    assert subtitle_html(None, "Stopped.") == "<b>GRACE:</b> Stopped."
-
-
-def test_subtitle_partial_is_italic_with_an_ellipsis() -> None:
-    out = subtitle_html("open note", None, partial=True)
-    assert "<i>You: open note…</i>" in out
-    assert "<i>" not in subtitle_html("open notepad", None)
-
-
-def test_chip_shows_mic_gesture_flags_and_provider() -> None:
-    snap = StateSnapshot(mic_on=True, gesture_on=True, gesture="SCROLL", provider="gemini")
-    out = chip_html(snap)
-    assert "Mic <b>on</b>" in out and "Gesture: <b>SCROLL</b>" in out and "gemini" in out
-    off = chip_html(StateSnapshot(mic_on=False, gesture_on=False, gesture="READY"))
-    assert "Mic <b>off</b>" in off and "Gesture: <b>off</b>" in off  # name hidden when off
-    busy = chip_html(StateSnapshot(ptt_active=True, listening=True, mode="dictation"))
-    assert "PUSH-TO-TALK · LISTENING · DICTATION" in busy
-
-
-def test_history_html() -> None:
-    assert "No conversation yet" in history_html(())
-    out = history_html((Turn("user", "volume 40", 0), Turn("grace", "Volume <40>.", 1)))
-    assert "<b>You:</b> volume 40" in out and "<b>GRACE:</b> Volume &lt;40&gt;." in out
+TOPICS = ("state", HEARD, PARTIAL, REPLY, WAKE)
 
 
 # --------------------------------------------------------------------------- Qt smoke test
@@ -60,12 +24,12 @@ def test_history_html() -> None:
 def overlay(qtbot):  # type: ignore[no-untyped-def]
     bus = EventBus()
     state = AppState(bus, provider="offline")
-    bridge = qt_bridge(bus, ("state", HEARD, PARTIAL, REPLY))
+    bridge = qt_bridge(bus, TOPICS)
     shown: list[tuple[frozenset[str], float]] = []
     ov = Overlay(
         bridge,
         state.snapshot(),
-        fade_after_s=0.2,
+        style=OverlayStyle(hold_s=0.2, fade_s=0.1),
         on_toggle_shown=lambda c, ms: shown.append((c, ms)),
     )
     ov.show()
@@ -101,7 +65,7 @@ def test_subtitle_shows_heard_and_reply_then_fades(overlay, qtbot) -> None:  # t
     bus.pump()
     assert ov.subtitle.isVisible()
     text = ov.subtitle.label.text()
-    assert "You: open notepad" in text and "Opening notepad." in text
+    assert "<b>You:</b> open notepad" in text and "<b>GRACE:</b> Opening" in text
     qtbot.waitUntil(lambda: not ov.subtitle.isVisible(), timeout=3000)
 
 
@@ -110,11 +74,11 @@ def test_partial_text_is_replaced_by_the_final(overlay) -> None:  # type: ignore
     ov, bus, *_ = overlay
     bus.publish(PARTIAL, text="open note")
     bus.pump()
-    assert ov.subtitle.isVisible() and "<i>You: open note…</i>" in ov.subtitle.label.text()
+    assert ov.subtitle.isVisible() and "<i><b>You:</b> open note</i>" in ov.subtitle.label.text()
     bus.publish(HEARD, text="open notepad")
     bus.pump()
     text = ov.subtitle.label.text()
-    assert "You: open notepad" in text and "<i>" not in text
+    assert "<b>You:</b> open notepad" in text and "<i>" not in text
 
 
 @pytest.mark.windows
@@ -194,7 +158,7 @@ def test_a_bad_event_does_not_break_the_overlay(overlay) -> None:  # type: ignor
 def with_button(qtbot):  # type: ignore[no-untyped-def]
     bus = EventBus()
     state = AppState(bus)
-    bridge = qt_bridge(bus, ("state", HEARD, PARTIAL, REPLY))
+    bridge = qt_bridge(bus, TOPICS)
     clicks: list[float] = []
     ov = Overlay(bridge, state.snapshot(), on_mic_click=clicks.append, mic_hotkey="ctrl+alt+m")
     ov.show()
@@ -324,7 +288,7 @@ def test_status_chip_is_a_single_line(overlay) -> None:  # type: ignore[no-untyp
     state.update(gesture_on=True, gesture="BRIGHTNESS", mode="dictation", ptt_active=True)
     bus.pump()
     line = ov.chip.label.fontMetrics().height()
-    assert ov.chip.height() < line * 2.5, ov.chip.height()
+    assert _content_height(ov.chip) < line * 1.5, ov.chip.height()
     assert ov.chip.width() > ov.chip.height() * 5
 
 
@@ -333,7 +297,7 @@ def test_status_chip_is_a_single_line(overlay) -> None:  # type: ignore[no-untyp
 def with_buttons(qtbot):  # type: ignore[no-untyped-def]
     bus = EventBus()
     state = AppState(bus)
-    bridge = qt_bridge(bus, ("state", HEARD, PARTIAL, REPLY))
+    bridge = qt_bridge(bus, TOPICS)
     mic: list[float] = []
     cam: list[float] = []
     ov = Overlay(
@@ -360,7 +324,7 @@ def test_gesture_button_takes_clicks_but_never_focus(with_buttons, qtbot) -> Non
 
 
 @pytest.mark.windows
-def test_buttons_line_up_leftwards_from_the_chip(with_buttons) -> None:  # type: ignore[no-untyped-def]
+def test_buttons_line_up_from_the_chip_towards_the_centre(with_buttons) -> None:  # type: ignore[no-untyped-def]
     ov, bus, state, *_ = with_buttons
     mic, cam, chip = ov.mic_button, ov.gesture_button, ov.chip
     assert cam.geometry().right() < mic.geometry().left() < mic.geometry().right()
@@ -392,3 +356,144 @@ def test_gesture_button_mirrors_state_and_camera_problems(with_buttons) -> None:
 def test_only_requested_buttons_exist(overlay) -> None:  # type: ignore[no-untyped-def]
     ov, *_ = overlay
     assert ov.mic_button is None and ov.gesture_button is None
+
+
+# --------------------------------------------------------------------------- S08 polish
+def _content_height(window) -> int:  # type: ignore[no-untyped-def]
+    """Label height without the stylesheet padding (8 px) and border (2 px), top and bottom."""
+    return window.label.height() - 2 * (8 + 2)
+
+
+def _make(qtbot, style: OverlayStyle, **kw):  # type: ignore[no-untyped-def]
+    bus = EventBus()
+    state = AppState(bus, wake_mode="model")
+    ov = Overlay(qt_bridge(bus, TOPICS), state.snapshot(), style=style, **kw)
+    ov.show()
+    return ov, bus, state
+
+
+@pytest.mark.windows
+def test_partial_final_and_reply_colours(overlay) -> None:  # type: ignore[no-untyped-def]
+    ov, bus, *_ = overlay
+    t = THEMES["dark"]
+    bus.publish(PARTIAL, text="what is")
+    bus.pump()
+    assert f"color:{t.partial}" in ov.subtitle.label.text()
+    bus.publish(HEARD, text="what is the time")
+    bus.publish(REPLY, text="It is ten.")
+    bus.pump()
+    text = ov.subtitle.label.text()
+    assert f"color:{t.final}" in text and f"color:{t.reply}" in text
+    assert f"color:{t.partial}" not in text
+
+
+@pytest.mark.windows
+def test_subtitle_is_at_most_two_lines_and_pages_long_replies(overlay) -> None:  # type: ignore[no-untyped-def]
+    ov, bus, *_ = overlay
+    bus.publish(HEARD, text="tell me everything about the history of paris " * 3)
+    bus.publish(REPLY, text="Paris has a long history. " * 30)
+    bus.pump()
+    assert len(ov.subtitle.lines) == 2 and len(ov.subtitle.model.pages) > 2
+    line = ov.subtitle.label.fontMetrics().height()
+    assert line * 1.5 < _content_height(ov.subtitle) < line * 2.5, ov.subtitle.height()
+    from PySide6.QtGui import QGuiApplication
+
+    area = QGuiApplication.primaryScreen().availableGeometry()
+    assert ov.subtitle.width() <= area.width() * 0.62
+
+
+@pytest.mark.windows
+def test_wake_word_pulses_the_chip(overlay, qtbot) -> None:  # type: ignore[no-untyped-def]
+    ov, bus, *_ = overlay
+    width, height = ov.chip.width(), ov.chip.height()
+    bus.publish(WAKE, score=0.9)
+    bus.pump()
+    assert ov.chip.pulsing and "rgba(255, 209, 102" in ov.chip.label.styleSheet()
+    assert (ov.chip.width(), ov.chip.height()) == (width, height)  # the pulse never resizes
+    qtbot.waitUntil(lambda: not ov.chip.pulsing, timeout=3000)
+    assert "rgba(0, 0, 0, 0)" in ov.chip.label.styleSheet()
+
+
+@pytest.mark.windows
+def test_chip_shows_wake_provider_and_pending_confirmation(qtbot) -> None:  # type: ignore[no-untyped-def]
+    ov, bus, state = _make(qtbot, OverlayStyle(confirm_hotkey="Ctrl+Alt+Y"))
+    state.update(provider="groq", confirm="shutdown")
+    bus.pump()
+    text = ov.chip.label.text()
+    assert "Wake <b>armed</b>" in text and "Cloud: groq" in text
+    assert "CONFIRM SHUTDOWN? Ctrl+Alt+Y" in text
+    state.update(confirm="", provider="offline")
+    bus.pump()
+    assert "CONFIRM" not in ov.chip.label.text() and "Local" in ov.chip.label.text()
+    ov.close()
+
+
+@pytest.mark.windows
+def test_high_contrast_theme_and_text_scale(qtbot) -> None:  # type: ignore[no-untyped-def]
+    small, *_ = _make(qtbot, OverlayStyle(), on_mic_click=lambda t: None)
+    big, bus, _ = _make(
+        qtbot,
+        OverlayStyle(theme=THEMES["high_contrast"], text_scale=1.5),
+        on_mic_click=lambda t: None,
+        on_gesture_click=lambda t: None,
+    )
+    sheet = big.chip.label.styleSheet()
+    assert "rgba(0, 0, 0, 255)" in sheet and "rgba(255, 255, 255, 255)" in sheet
+    assert big.chip.label.font().pointSizeF() == pytest.approx(15.8)
+    assert big.chip.height() > small.chip.height()
+    assert big.mic_button.width() == round(BUTTON_SIZE * 1.5)
+    assert big.mic_button.ring() is None and big.mic_button.grab().width() > 0  # outline drawn
+    bus.publish(REPLY, text="High contrast.")
+    bus.pump()
+    assert f"color:{THEMES['high_contrast'].reply}" in big.subtitle.label.text()
+    small.close()
+    big.close()
+
+
+@pytest.mark.windows
+def test_top_left_corner_and_top_subtitle(qtbot) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtGui import QGuiApplication
+
+    style = OverlayStyle(chip_corner="top_left", subtitle_position="top")
+    ov, bus, state = _make(qtbot, style, on_mic_click=lambda t: None)
+    area = QGuiApplication.primaryScreen().availableGeometry()
+    chip, mic = ov.chip.geometry(), ov.mic_button.geometry()
+    assert chip.left() - area.left() <= 30 and chip.top() - area.top() <= 30
+    assert mic.left() > chip.right()  # buttons go towards the centre
+    state.add_turn("user", "volume 40")
+    state.toggle("history_visible")
+    bus.publish(REPLY, text="hello")
+    bus.pump()
+    assert ov.history.geometry().top() > chip.bottom()  # below a top chip
+    assert ov.subtitle.geometry().top() - area.top() <= 200
+    ov.close()
+
+
+@pytest.mark.windows
+def test_subtitle_never_covers_the_chip_or_buttons(qtbot) -> None:  # type: ignore[no-untyped-def]
+    ov, bus, state = _make(
+        qtbot, OverlayStyle(), on_mic_click=lambda t: None, on_gesture_click=lambda t: None
+    )
+    state.update(gesture_on=True, gesture="BRIGHTNESS", ptt_active=True, mode="dictation")
+    bus.publish(REPLY, text="A fairly long reply that fills the whole width of the bar. " * 4)
+    bus.pump()
+    sub = ov.subtitle.geometry()
+    for w in (ov.chip, ov.mic_button, ov.gesture_button):
+        assert not sub.intersects(w.geometry()), w
+    state.add_turn("grace", "x " * 200)
+    state.toggle("history_visible")
+    bus.pump()
+    assert not ov.subtitle.geometry().intersects(ov.history.geometry())
+    ov.close()
+
+
+@pytest.mark.windows
+def test_history_shows_the_last_turns_only(qtbot) -> None:  # type: ignore[no-untyped-def]
+    ov, bus, state = _make(qtbot, OverlayStyle(), history_turns=3)
+    for i in range(6):
+        state.add_turn("user", f"turn {i}")
+    state.toggle("history_visible")
+    bus.pump()
+    text = ov.history.label.text()
+    assert "turn 2" not in text and "turn 3" in text and "turn 5" in text
+    ov.close()

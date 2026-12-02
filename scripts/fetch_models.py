@@ -9,6 +9,8 @@
     uv run python scripts/fetch_models.py --whisper       # + faster-whisper base (needs
                                                           #   uv sync --extra stt-whisper)
     uv run python scripts/fetch_models.py --moonshine tiny-streaming  # another Moonshine size
+    uv run python scripts/fetch_models.py --piper         # + Piper voice for tts.engine: piper
+                                                          #   (needs uv sync --extra tts-piper)
 
 Speech to text is cloud-first (Groq Whisper), so the Moonshine files are only fetched with
 --stt-local, or without it when the [stt-local] extra is installed (then the app expects them).
@@ -110,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="also Moonshine small-streaming (default when [stt-local] is "
                         "installed)")  # fmt: skip
     parser.add_argument("--demo-wakeword", action="store_true", help="also the hey_jarvis model")
+    parser.add_argument("--piper", action="store_true", help="also the Piper voice (63 MB)")
     parser.add_argument("--whisper", nargs="?", const="base", default=None, metavar="SIZE",
                         help="also faster-whisper (default size: base)")  # fmt: skip
     parser.add_argument("--moonshine", action="append", default=[], metavar="ARCH",
@@ -120,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     groups = set(wanted_groups(args.stt_local)) | (
         {"wakeword-demo"} if args.demo_wakeword else set()
     )
+    if args.piper:
+        groups.add("tts-piper")
     failures = 0
     for f in MODEL_FILES:
         if f.group not in groups:

@@ -61,8 +61,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seconds", type=float, default=0,
                         help="quit after N seconds (soak tests; 0 = run until exit)")  # fmt: skip
     parser.add_argument("--voice-index", type=int, default=None,
-                        help="TTS voice index (see --list-voices)")  # fmt: skip
-    parser.add_argument("--speech-rate", type=int, default=170, help="TTS words per minute")
+                        help="SAPI voice number (--list-voices; default: tts.voice)")  # fmt: skip
+    parser.add_argument("--speech-rate", type=int, default=None,
+                        help="TTS words per minute (default: tts.rate_wpm)")  # fmt: skip
     parser.add_argument("--list-voices", action="store_true",
                         help="list the available TTS voices and exit")  # fmt: skip
     return parser
@@ -93,16 +94,18 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _list_voices() -> int:
-    from tts import TextToSpeech
+    """Print the SAPI voices and let each one introduce itself (tts.voice picks one by name,
+    --voice-index by number)."""
+    from grace.feedback.tts import SapiBackend, SpeechWorker, list_voices
 
-    tts = TextToSpeech()
-    voices = tts.list_available_voices()
-    print(f"Found {len(voices)} voices:")
-    for voice in voices:
-        print(f"Voice {voice['index']}: {voice['name']} (Gender: {voice['gender'] or 'Unknown'})")
-        tts.change_voice(voice["index"])
-        tts.speak_async(f"This is the voice of {voice['name']}.")
-        time.sleep(2.5)
+    names = list_voices()
+    print(f"Found {len(names)} voices:")
+    for index, name in enumerate(names):
+        print(f"Voice {index}: {name}")
+        speech = SpeechWorker(SapiBackend(voice_index=index)).start()
+        speech.speak_async(f"This is the voice of {name}.")
+        speech.wait_until_done(10)
+        speech.close()
     return 0
 
 
@@ -121,7 +124,7 @@ def _create_qt_app(enabled: bool) -> Any:
 def run(settings: Settings, args: argparse.Namespace) -> int:
     from grace.actions import create_fake_registry, create_registry
     from grace.actions.executor import ActionExecutor
-    from grace.core.bus import HEARD, PARTIAL, QUIT, REPLY, STATE, EventBus, qt_bridge
+    from grace.core.bus import HEARD, PARTIAL, QUIT, REPLY, STATE, WAKE, EventBus, qt_bridge
     from grace.core.state import AppState
     from grace.feedback.earcons import create_earcons
     from grace.input.gestures import build_gesture_loop
@@ -178,6 +181,8 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         )  # fmt: skip
     if voice is None and rt.mic_on_at_start:
         state.update(mic_on=False)
+    if voice is not None:
+        state.update(wake_mode=voice.pipeline.wake_mode)  # the chip's "Wake armed / heard"
 
     runtime = Runtime(
         state=state,
@@ -199,12 +204,14 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
     overlay = bridge = None
     if app is not None:
         from grace.ui.overlay import Overlay
+        from grace.ui.view_model import style_from_settings
 
-        bridge = qt_bridge(bus, (STATE, HEARD, PARTIAL, REPLY, QUIT))
+        bridge = qt_bridge(bus, (STATE, HEARD, PARTIAL, REPLY, WAKE, QUIT))
         overlay = Overlay(
             bridge,
             state.snapshot(),
-            fade_after_s=rt.subtitle_fade_s,
+            style=style_from_settings(settings),
+            history_turns=rt.history_turns,
             on_toggle_shown=runtime.on_toggle_shown,
             # No voice = nothing for the mic button to switch, so it is not shown.
             on_mic_click=(
@@ -254,7 +261,7 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         else:
             _run_headless(quit_now, runtime, hotkeys, rt.cpu_sample_s, args.seconds)
     finally:
-        _shutdown(hotkeys, voice, gestures, executor, bus, runtime, metrics, overlay, started)
+        _shutdown(hotkeys, voice, gestures, executor, bus, runtime, metrics, overlay, tts, started)
     return 0
 
 
@@ -274,8 +281,9 @@ def _build_voice(
     """(agent, voice worker or None, tts, description lines). Voice that can't start (models
     missing) leaves GRACE running with gestures and hotkeys, and says why."""
     from grace.actions.executor import ExecutorRegistry
-    from grace.core.bus import PARTIAL
+    from grace.core.bus import PARTIAL, WAKE
     from grace.core.quota import build_governor
+    from grace.feedback.tts import create_speech
     from grace.input.voice import (
         VoiceHooks,
         VoiceUnavailable,
@@ -286,13 +294,13 @@ def _build_voice(
     from grace.intent.dialogue import Dialogue
     from grace.intent.router import build_router
     from grace.legacy_voice import GraceVoiceAgent
-    from tts import TextToSpeech
 
-    tts = TextToSpeech()
-    if args.voice_index is not None:
-        tts.change_voice(args.voice_index)
-    if args.speech_rate != 170:
-        tts.change_rate(args.speech_rate)
+    tts, speech_desc = create_speech(
+        settings.tts,
+        threads=settings.inference.threads,
+        voice_index=args.voice_index,
+        rate_wpm=args.speech_rate,
+    )
     voice_ref: list[Any] = []
     router_registry = ExecutorRegistry(registry, executor, "router")
 
@@ -329,11 +337,14 @@ def _build_voice(
         on_mode=lambda mode: state.update(mode=mode),
         on_end_session=lambda: voice_ref[0].pipeline.end_session() if voice_ref else None,
         on_exit=lambda: runtime_ref[0].request_quit("voice"),
+        on_cue=earcons.play,  # done / not understood / confirmation needed
+        on_pending=lambda label: state.update(confirm=label or ""),  # chip: CONFIRM ...?
     )
     extras.notify = agent._say  # "Searching the web." while a slow tool runs
 
     def on_wake(score: float | None) -> None:
-        earcons.play("wake")
+        earcons.play("listening")
+        bus.publish(WAKE, score=score)  # the status chip pulses
         metrics.write("wake", score=None if score is None else round(score, 3))
 
     def on_stt(utt: Any, final: Any) -> None:
@@ -365,9 +376,9 @@ def _build_voice(
     except VoiceUnavailable as exc:
         print(f"Voice input unavailable: {exc}")
         replied(f"Voice input unavailable: {exc}")
-        return agent, None, tts, []
+        return agent, None, tts, [f"speech: {speech_desc}"]
     voice_ref.append(voice)
-    return agent, voice, tts, lines
+    return agent, voice, tts, [*lines, f"speech: {speech_desc}"]
 
 
 def _start_hotkeys(settings: Settings, runtime: Any) -> Any:
@@ -426,6 +437,7 @@ def _shutdown(
     runtime: Any,
     metrics: Any,
     overlay: Any,
+    tts: Any,
     started: float,
 ) -> None:
     print("Stopping GRACE...")
@@ -433,6 +445,8 @@ def _shutdown(
         hotkeys.stop()
     if voice is not None:
         voice.stop()
+    if tts is not None:
+        tts.close()  # stops speaking at once
     gestures.stop()  # releases a held drag, closes the camera
     executor.stop()  # runs what is queued (a pending mouse_up), then stops
     runtime.sample_cpu()
