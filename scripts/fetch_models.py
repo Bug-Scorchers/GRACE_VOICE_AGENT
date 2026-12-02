@@ -1,7 +1,9 @@
 """Download GRACE's model files into models/ and check their sha256 hashes.
 
-    uv run python scripts/fetch_models.py                 # Silero VAD, openWakeWord features,
-                                                          # Moonshine small-streaming (English)
+    uv run python scripts/fetch_models.py                 # Silero VAD, openWakeWord features
+    uv run python scripts/fetch_models.py --stt-local     # + Moonshine small-streaming (English,
+                                                          #   optional offline STT; needs
+                                                          #   uv sync --extra stt-local)
     uv run python scripts/fetch_models.py --demo-wakeword # + "hey jarvis" model to test the
                                                           #   wake-word path before ours is trained
     uv run python scripts/fetch_models.py --whisper       # + faster-whisper base (needs
@@ -9,6 +11,9 @@
     uv run python scripts/fetch_models.py --moonshine tiny-streaming  # another Moonshine size
     uv run python scripts/fetch_models.py --piper         # + Piper voice for tts.engine: piper
                                                           #   (needs uv sync --extra tts-piper)
+
+Speech to text is cloud-first (Groq Whisper), so the Moonshine files are only fetched with
+--stt-local, or without it when the [stt-local] extra is installed (then the app expects them).
 
 Files that are already present with the right hash are skipped. A hash mismatch is an error
 (the file is not replaced silently). Everything lands in models/ (git-ignored).
@@ -28,10 +33,10 @@ if str(ROOT) not in sys.path:
 from grace.models import (  # noqa: E402
     MODEL_FILES,
     MODELS_DIR,
-    REQUIRED_GROUPS,
     WHISPER_DIR,
     ModelFile,
     moonshine_dir,
+    required_groups,
     sha256,
 )
 
@@ -69,6 +74,10 @@ def fetch(f: ModelFile, models_dir: Path = MODELS_DIR) -> str:
 
 def fetch_moonshine_arch(arch: str, models_dir: Path = MODELS_DIR) -> str:
     """Other Moonshine sizes via moonshine-voice's own downloader (it checks CRC32C)."""
+    from grace.input.stt import moonshine_installed
+
+    if not moonshine_installed():
+        return "moonshine-voice not installed: uv sync --extra stt-local"
     from moonshine_voice.download import download_model_from_info, find_model_info
     from moonshine_voice.moonshine_api import ModelArch
 
@@ -88,8 +97,20 @@ def fetch_whisper(size: str, models_dir: Path = MODELS_DIR) -> str:
     return f"{path} (Hugging Face Systran/faster-whisper-{size})"
 
 
+def wanted_groups(stt_local: bool, installed: bool | None = None) -> tuple[str, ...]:
+    """Required groups, plus Moonshine when asked for or when the [stt-local] extra is in."""
+    if installed is None:
+        from grace.input.stt import moonshine_installed
+
+        installed = moonshine_installed()
+    return required_groups(stt_local or installed)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "GRACE").splitlines()[0])
+    parser.add_argument("--stt-local", action="store_true",
+                        help="also Moonshine small-streaming (default when [stt-local] is "
+                        "installed)")  # fmt: skip
     parser.add_argument("--demo-wakeword", action="store_true", help="also the hey_jarvis model")
     parser.add_argument("--piper", action="store_true", help="also the Piper voice (63 MB)")
     parser.add_argument("--whisper", nargs="?", const="base", default=None, metavar="SIZE",
@@ -99,7 +120,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="also another Moonshine size")  # fmt: skip
     args = parser.parse_args(argv)
 
-    groups = set(REQUIRED_GROUPS) | ({"wakeword-demo"} if args.demo_wakeword else set())
+    groups = set(wanted_groups(args.stt_local)) | (
+        {"wakeword-demo"} if args.demo_wakeword else set()
+    )
     if args.piper:
         groups.add("tts-piper")
     failures = 0
