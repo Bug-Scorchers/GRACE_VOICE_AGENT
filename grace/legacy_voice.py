@@ -79,6 +79,12 @@ DEBUG_INSTRUCTION = (
 )
 
 
+# Their replies hold notification text (private messages): it is spoken, but never kept in the
+# dialogue history that goes to cloud LLMs with the next request.
+PRIVATE_REPLY_INTENTS = frozenset({"notifications.read", "notifications.last"})
+PRIVATE_REPLY = "(read the notifications aloud; their text is not kept)"
+
+
 def _noop(*_: Any) -> None:
     pass
 
@@ -145,6 +151,7 @@ class GraceVoiceAgent:
         self._replies: list[str] | None = None  # what GRACE says during the current command
         self._cued: list[str] | None = None  # earcons played during the current command
         self._results: list[bool] = []  # ok of each registry action in the current command
+        self._private = False  # the current command's replies must not enter the dialogue
         self._on_heard = on_heard
         self._on_reply = on_reply
         self._on_mode = on_mode
@@ -230,12 +237,13 @@ class GraceVoiceAgent:
         self.command_history.append(command)
         text = strip_execute_word(command)
         self._replies, self._cued, self._results = [], [], []
+        self._private = False
         try:
             return self._route(text)
         finally:
             replies, self._replies = self._replies, None
             cued, self._cued = self._cued, None
-            self.dialogue.add(text, " ".join(replies))
+            self.dialogue.add(text, PRIVATE_REPLY if self._private else " ".join(replies))
             if not cued and self._results:  # one tone per command, never on top of another
                 self._on_cue("done" if any(self._results) else "error")
 
@@ -290,6 +298,8 @@ class GraceVoiceAgent:
             elif handler is not None:
                 handler()
             return None
+        if intent.name in PRIVATE_REPLY_INTENTS:
+            self._private = True
         before = self._read_before(intent)
         result = self.dispatcher.handle(intent)  # also app.confirm / app.cancel
         if result is not None and intent.name in self.registry:
