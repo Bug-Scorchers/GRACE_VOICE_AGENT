@@ -60,25 +60,29 @@ def test_eight_to_ten_grouped_tools(registry) -> None:
     ts = build_toolset(registry, search=True, images=True)
     assert ts.names == [
         "system_control", "mouse", "keyboard_text", "apps_windows", "read_screen",
-        "web_search", "generate_image", "answer_user",
+        "notifications", "web_search", "generate_image", "answer_user",
     ]  # fmt: skip
-    assert len(GROUPS) + 3 == 9  # + notifications once S09 registers notifications.*
+    assert len(GROUPS) + 3 == 9
     assert "web_search" not in build_toolset(registry).names  # no search key
     only_search = build_toolset(registry, search=True).names
     assert "web_search" in only_search and "generate_image" not in only_search
 
 
-def test_notifications_group_appears_when_registered(registry) -> None:
-    class ReadArgs(ActionArgs):
-        count: int = 3
-
-    registry.register("notifications.read", ReadArgs, description="Read recent notifications.")(
-        lambda args: ActionResult(True, "None.")
-    )
+def test_notifications_group_comes_from_the_registered_actions(registry) -> None:
     ts = build_toolset(registry, search=True, images=True)
     assert "notifications" in ts.names and len(ts.names) == 9
     intent = ts.to_intent("notifications", {"action": "notifications_read", "count": 2}, "x")
     assert intent == Intent("notifications.read", {"count": 2}, "x", "router")
+    mute = ts.to_intent("notifications", {"action": "notifications_mute", "minutes": 30}, "x")
+    assert mute == Intent("notifications.mute", {"minutes": 30}, "x", "router")
+
+
+def test_a_group_without_registered_actions_is_left_out() -> None:
+    from grace.actions.registry import ActionRegistry
+
+    bare = ActionRegistry()
+    bare.register("volume.set", ActionArgs, description="x")(lambda a: ActionResult(True, ""))
+    assert "notifications" not in build_toolset(bare).names
 
 
 def test_pointer_primitives_and_show_image_are_never_offered(registry) -> None:
