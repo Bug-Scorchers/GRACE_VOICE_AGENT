@@ -17,6 +17,7 @@ import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -392,6 +393,48 @@ class SearchSettings(_Section):
     credits_per_month: int = Field(1000, ge=0)  # the free allowance; 0 = no limit
 
 
+class QuietHours(_Section):
+    """Local clock times. Spans midnight when ``start`` is later than ``end`` (22:00 -> 07:00)."""
+
+    start: dt_time
+    end: dt_time
+
+    @model_validator(mode="before")
+    @classmethod
+    def _quoted(cls, data: Any) -> Any:
+        # YAML 1.1 reads an unquoted 22:00 as the number 1320 (base 60); pydantic would then take
+        # it as seconds (00:22). Refuse numbers so a typo can't silently move quiet hours.
+        if isinstance(data, Mapping):
+            for key in ("start", "end"):
+                if isinstance(data.get(key), int | float):
+                    raise ValueError(f'quiet_hours.{key}: write the time in quotes, e.g. "22:00"')
+        return data
+
+
+class NotificationSettings(_Section):
+    """grace/actions/notifications.py: read Windows notifications aloud (S09)."""
+
+    enabled: bool = True
+    # auto: Windows notification access (winsdk), else OCR of the pop-up area. listener / ocr:
+    # only that one (ocr is for testing the fallback while access is allowed).
+    source: Literal["auto", "listener", "ocr"] = "auto"
+    poll_s: float = Field(1.0, ge=0.5, le=30.0)  # unpackaged apps get no change event: poll
+    announce: bool = True  # speak new ones; false = only when asked ("read my notifications")
+    allow_apps: list[str] = Field(default_factory=list)  # empty = every app
+    mute_apps: list[str] = Field(default_factory=list)  # never announced or read
+    quiet_hours: QuietHours | None = None  # no announcements in this window (asking still works)
+    max_age_s: float = Field(120.0, ge=5.0, le=3600.0)  # older ones are history, not news
+    max_chars: int = Field(200, ge=40, le=1000)  # longest message text spoken per notification
+    read_count: int = Field(5, ge=1, le=20)  # "read my notifications": newest first
+    mute_minutes: int = Field(60, ge=1, le=1440)  # "mute notifications" without a duration
+    defer_max_s: float = Field(15.0, ge=0.0, le=120.0)  # hold an announcement while the user talks
+    respect_focus: bool = True  # Windows Focus / do not disturb on: announce nothing
+    # Privacy: notification text never goes to the log, console or metrics unless this is true.
+    log_notification_text: bool = False
+    # OCR fallback: the title of Windows' pop-up window in the Windows display language.
+    ocr_window_title: str = Field("New notification", min_length=1)
+
+
 class RouterSettings(_Section):
     """grace/intent/router.py: the LLM fallback for anything the fixed grammar doesn't parse."""
 
@@ -476,6 +519,7 @@ class Settings(_Section):
     router: RouterSettings = Field(default_factory=RouterSettings)
     images: ImageSettings = Field(default_factory=ImageSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
+    notifications: NotificationSettings = Field(default_factory=NotificationSettings)
     keys: ApiKeys = Field(default_factory=ApiKeys, exclude=True)
 
     @model_validator(mode="before")
