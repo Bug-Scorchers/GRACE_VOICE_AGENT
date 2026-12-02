@@ -202,7 +202,7 @@ def test_assistant_check_without_key(tmp_path: Path) -> None:
 def test_router_check_never_offers_risky_tools(tmp_path: Path) -> None:
     result = doctor.check_router(tmp_path / "none.yaml", tmp_path / ".env")
     assert result.status == doctor.NOT_CONFIGURED  # no LLM key
-    assert result.detail.startswith("8 tools")  # 9 once S09 registers notifications.*
+    assert result.detail.startswith("9 tools")  # incl. notifications (S09)
     assert "risky actions never offered" in result.detail
 
 
@@ -308,3 +308,35 @@ def test_stt_check_with_a_key_shows_the_cloud_first_order(tmp_path: Path, monkey
     assert "commands: groq;" in results["stt engines"].detail
     assert results["stt groq"].status == doctor.PASS
     assert "0 of 2000 requests" in results["stt groq"].detail
+
+
+# ---------------------------------------------------------------- notifications (M8)
+@pytest.mark.parametrize(
+    ("status", "result", "words"),
+    [
+        (1, doctor.PASS, "access allowed; polls every 1 s"),
+        (0, doctor.WARN, "GRACE asks Windows on its first start"),
+        (2, doctor.WARN, "Allow apps to access your notifications"),
+    ],
+)
+def test_notifications_check(tmp_path: Path, status: int, result: str, words: str) -> None:
+    r = doctor.check_notifications(tmp_path / "none.yaml", tmp_path / ".env", status=status)
+    assert r.status == result and words in r.detail
+
+
+def test_notifications_check_shows_rules_and_privacy_warning(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.yaml"
+    settings.write_text(
+        "notifications:\n  mute_apps: [Lenovo Vantage]\n  quiet_hours: {start: '22:00', "
+        "end: '07:00'}\n  log_notification_text: true\n"
+    )
+    r = doctor.check_notifications(settings, tmp_path / ".env", status=1)
+    assert "muted: Lenovo Vantage" in r.detail and "quiet 22:00-07:00" in r.detail
+    assert "WARNING: log_notification_text is on" in r.detail
+
+
+def test_notifications_check_when_turned_off(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.yaml"
+    settings.write_text("notifications:\n  enabled: false\n")
+    r = doctor.check_notifications(settings, tmp_path / ".env", status=1)
+    assert r.status == doctor.NOT_CONFIGURED
