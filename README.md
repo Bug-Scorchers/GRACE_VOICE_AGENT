@@ -10,6 +10,8 @@ GRACE (General-purpose Responsive Assistant for Computer Environment) is an AI-p
 - **Code Analysis**: Analyze and debug code with AI assistance
 - **Wake Word Detection**: a custom openWakeWord model (offline), or a spoken word until it exists
 - **Dictation Mode**: Type continuously using voice
+- **Notification reader**: new Windows notifications are read aloud ("WhatsApp: Rahul says, are
+  you coming?"), with app allow / mute lists, quiet hours and "mute notifications for an hour"
 
 > Project plan and roadmap: [docs/PLAN.md](docs/PLAN.md) (source of truth).
 
@@ -260,6 +262,10 @@ all". While GRACE is talking the mic is ignored, so it doesn't hear itself.
     (known apps and sites, or anything that looks like a web address)
   - "Close this window" / "Close tab"
   - "Take a screenshot" - Saved to `Pictures\GRACE`
+- **Notifications** (see [Notification reader](#notification-reader)):
+  - "Read my notifications" / "Any new notifications?" - the latest 5, newest first
+  - "What was that?" - repeats the last notification GRACE announced
+  - "Mute notifications for an hour" / "for 30 minutes" / "Unmute notifications"
 - **Power (risky)**: only these exact phrases, and only after confirmation:
   - "Shut down the computer" / "Restart the computer" / "Put the computer to sleep"
   - GRACE asks "Confirm shutdown? Say yes or press Ctrl+Alt+Y." Say **"yes"** or press
@@ -267,6 +273,29 @@ all". While GRACE is talking the mic is ignored, so it doesn't hear itself.
     "No", any other command, or the timeout cancels.
 
 The full vocabulary (synonyms, shortcuts, key names) is in `grace/intent/synonyms.yaml`.
+
+### Notification reader
+
+GRACE reads new Windows notifications aloud as they arrive: a chime, the text on the subtitle
+bar, then speech ("WhatsApp: Rahul says, are you coming?"). Notifications already in Action
+Center when GRACE starts are not announced, but "read my notifications" includes them.
+
+- **Access.** On its first start GRACE asks Windows for notification access. If Windows says no,
+  the subtitle bar explains how to allow it: Settings > Privacy & security > Notifications >
+  "Allow apps to access your notifications". Meanwhile GRACE reads the pop-ups from the screen
+  with Tesseract OCR (slower, about 3-4 s, and less accurate). `uv run python -m grace doctor`
+  shows the access status.
+- **Which apps.** `notifications.allow_apps` (only these) and `notifications.mute_apps` (never
+  these) in `settings.yaml`, by the app name Windows shows (any case, whole name).
+- **When.** Nothing is announced while muted ("mute notifications for an hour"), during
+  `notifications.quiet_hours` (`{start: "22:00", end: "07:00"}`, times in quotes) or while
+  Windows Focus / do not disturb is on (`respect_focus`). An announcement waits (up to
+  `defer_max_s`) while you are talking to GRACE, and during dictation it is shown but not spoken.
+  Asking always works.
+- **Privacy.** Notification text is spoken and shown, but never written to the log, console or
+  metrics (unless `notifications.log_notification_text: true`), and it is never kept in the
+  conversation that goes to the cloud assistant. Everything runs on this PC.
+- **Try it:** with GRACE running, `uv run python scripts/show_toast.py` shows a test notification.
 
 ### Follow-ups (offline)
 
