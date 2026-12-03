@@ -12,12 +12,17 @@ waits for the result. Voice and gesture actions therefore run on the same thread
 
 Risky actions are refused unless ``call(..., confirmed=True)`` is used, which only the
 confirmation gate does (through the facade).
+
+Timing (S10 metrics): every queued item remembers when it was submitted (perf_counter; a merged
+intent keeps the earlier time). While the result callback runs, ``last_submit_t`` holds the
+submit time of the intent being reported, so the callback can attribute and time it.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -80,28 +85,34 @@ class ActionExecutor:
         on_result: ResultCallback | None = None,
         *,
         name: str = "grace-actions",
+        clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self._registry = registry
         self._on_result = on_result
         self._name = name
-        self._queue: deque[Intent | _Call] = deque()
+        self._clock = clock
+        # Each item with the perf_counter time it was submitted.
+        self._queue: deque[tuple[Intent | _Call, float]] = deque()
         self._cond = threading.Condition()
         self._stopping = False
         self._thread: threading.Thread | None = None
         self.executed = 0
+        self.last_submit_t: float | None = None  # see the module docstring (Timing)
 
     # ------------------------------------------------------------------ producer side
     def submit(self, intent: Intent) -> None:
+        now = self._clock()
         with self._cond:
-            if self._queue and isinstance(self._queue[-1], Intent):
-                merged = merge(self._queue[-1], intent)
+            if self._queue and isinstance(self._queue[-1][0], Intent):
+                last, submitted = self._queue[-1]
+                merged = merge(last, intent)  # type: ignore[arg-type]
                 if merged is not None:
                     self._queue.pop()
                     if merged.name:
-                        self._queue.append(merged)
+                        self._queue.append((merged, submitted))  # keeps the earlier time
                     self._cond.notify()
                     return
-            self._queue.append(intent)
+            self._queue.append((intent, now))
             if len(self._queue) == BACKLOG_WARNING:
                 log.warning("action executor backlog: %d intents pending", len(self._queue))
             self._cond.notify()
@@ -119,10 +130,10 @@ class ActionExecutor:
         the executor thread itself (a handler can't wait for itself).
         """
         if self._thread is None or threading.current_thread() is self._thread:
-            return self._execute(intent, confirmed)
+            return self._execute(intent, confirmed, self._clock())
         job = _Call(intent, confirmed)
         with self._cond:
-            self._queue.append(job)
+            self._queue.append((job, self._clock()))
             self._cond.notify()
         if not job.done.wait(timeout):
             log.warning("executor: %s did not finish within %.0f s", intent.name, timeout)
@@ -137,7 +148,7 @@ class ActionExecutor:
     def clear_pending(self) -> int:
         """Drop queued fire-and-forget intents (panic stop). Waiting ``call``s still run."""
         with self._cond:
-            kept = [item for item in self._queue if isinstance(item, _Call)]
+            kept = [item for item in self._queue if isinstance(item[0], _Call)]
             dropped = len(self._queue) - len(kept)
             self._queue = deque(kept)
         if dropped:
@@ -152,11 +163,13 @@ class ActionExecutor:
             with self._cond:
                 if not self._queue:
                     return count
-                item = self._queue.popleft()
-            self._run(item)
+                item, submitted = self._queue.popleft()
+            self._run(item, submitted)
             count += 1
 
-    def _execute(self, intent: Intent, confirmed: bool = False) -> ActionResult:
+    def _execute(
+        self, intent: Intent, confirmed: bool = False, submitted: float | None = None
+    ) -> ActionResult:
         try:
             result = self._registry.execute(intent.name, intent.args, confirmed=confirmed)
         except ConfirmationRequiredError:
@@ -168,6 +181,7 @@ class ActionExecutor:
             log.exception("executor: %s crashed", intent.name)
             result = ActionResult(False, "Sorry, that didn't work.")
         self.executed += 1
+        self.last_submit_t = submitted
         self._report(intent, result)
         return result
 
@@ -178,14 +192,14 @@ class ActionExecutor:
             except Exception:  # noqa: BLE001
                 log.exception("executor: result callback failed")
 
-    def _run(self, item: Intent | _Call) -> None:
+    def _run(self, item: Intent | _Call, submitted: float | None = None) -> None:
         if isinstance(item, _Call):
             try:
-                item.result = self._execute(item.intent, item.confirmed)
+                item.result = self._execute(item.intent, item.confirmed, submitted)
             finally:
                 item.done.set()
         else:
-            self._execute(item)
+            self._execute(item, submitted=submitted)
 
     def _loop(self) -> None:
         while True:
@@ -194,8 +208,8 @@ class ActionExecutor:
                     self._cond.wait()
                 if not self._queue:  # stopping and drained
                     return
-                item = self._queue.popleft()
-            self._run(item)
+                item, submitted = self._queue.popleft()
+            self._run(item, submitted)
 
     def start(self) -> ActionExecutor:
         if self._thread is None:
