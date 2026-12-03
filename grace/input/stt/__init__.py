@@ -212,6 +212,32 @@ class SttRouter:
         )
         return engine.name
 
+    def warm(self, seconds: float = 1.0) -> str:
+        """Demo mode (S10): load each LOCAL engine the command path would use and run it once
+        over ``seconds`` of silence, so the first real command does not pay for model start-up.
+        Cloud engines are never called (no audio leaves the machine). Returns a description."""
+        import numpy as np
+
+        from grace.input.audio import SAMPLE_RATE, frames
+        from grace.input.stt.base import transcribe
+
+        done = []
+        silence = np.zeros(int(SAMPLE_RATE * seconds), dtype=np.float32)
+        for name in self.names_for(dictation=False):
+            if name not in LOCAL_ENGINES:
+                continue
+            engine = self._get(name)
+            if engine is None:
+                continue
+            started = time.perf_counter()
+            try:
+                transcribe(engine, frames(silence))
+            except Exception as exc:  # noqa: BLE001 - warm-up is best effort
+                log.warning("stt warm-up of %s failed: %s", name, exc)
+                continue
+            done.append(f"{name} warmed in {(time.perf_counter() - started) * 1000:.0f} ms")
+        return "; ".join(done) or "no local engine to warm (cloud speech to text needs network)"
+
     def reasons(self) -> list[str]:
         """Why engines are not in use (for the console and the offline message)."""
         out = [f"{n}: {why}" for n, why in self.unavailable().items()]

@@ -808,6 +808,8 @@ def build_voice_worker(
     stt_desc = router.preload()
     if router.engine_for(dictation=False) is None and not router.can_recover():
         raise VoiceUnavailable(stt_desc)
+    demo = getattr(settings, "demo_mode", False) and settings.demo.warm_up
+    warm_desc = router.warm() if demo else ""
     detector, wake_desc = load_wake_word(
         ww.enabled,
         resolve(ww.model_path),
@@ -892,6 +894,8 @@ def build_voice_worker(
         f"wake word: {wake_desc}",
         f"end of speech after {audio.end_of_speech_ms} ms of silence",
     ]
+    if warm_desc:
+        lines.append(f"demo warm-up: {warm_desc}")
     notice = first_run_notice(uses_cloud=router.groq_key_set, wake_uploads=wake_uploads)
     if notice:
         lines.append(notice)

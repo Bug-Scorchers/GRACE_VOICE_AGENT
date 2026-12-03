@@ -92,6 +92,30 @@ class MediaPipeTracker:
             self._cap.release()
 
 
+def warm_hand_model(
+    *,
+    model_complexity: int = 1,
+    min_detection_confidence: float = 0.7,
+    min_tracking_confidence: float = 0.6,
+) -> float:
+    """Demo mode (S10): import MediaPipe and run Hands once on a blank frame, WITHOUT opening
+    the camera (it opens only while gestures are on). The first Ctrl+Alt+G then skips the
+    import and the cold model load. Returns the seconds it took."""
+    started = time.perf_counter()  # the import is most of the cold start
+    import mediapipe as mp
+    import numpy as np
+
+    with mp.solutions.hands.Hands(
+        static_image_mode=True,
+        max_num_hands=1,
+        model_complexity=model_complexity,
+        min_detection_confidence=min_detection_confidence,
+        min_tracking_confidence=min_tracking_confidence,
+    ) as hands:
+        hands.process(np.zeros((240, 320, 3), dtype=np.uint8))
+    return time.perf_counter() - started
+
+
 def observation_from_result(result: Any, aspect: float) -> HandObservation | None:
     """First hand of a ``Hands.process`` result, or None."""
     hands = getattr(result, "multi_hand_landmarks", None)
