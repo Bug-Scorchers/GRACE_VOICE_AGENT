@@ -3,6 +3,7 @@
     uv run python -m grace                 # the app (main.py does the same)
     uv run python -m grace --gestures      # start with gesture control on
     uv run python -m grace --dry-run       # fake OS backends: nothing on the PC changes
+    uv run python -m grace --demo --label rehearsal-1   # demo mode; label the metrics session
     uv run python -m grace --check-config  # load settings + .env, report providers, exit
     uv run python -m grace doctor [--no-hardware] [--json]
 
@@ -28,6 +29,7 @@ from typing import Any
 from grace.config import (
     ConfigError,
     Settings,
+    apply_demo,
     format_provider_report,
     load_settings,
     report_providers,
@@ -66,6 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="TTS words per minute (default: tts.rate_wpm)")  # fmt: skip
     parser.add_argument("--list-voices", action="store_true",
                         help="list the available TTS voices and exit")  # fmt: skip
+    parser.add_argument("--demo", action="store_true",
+                        help="demo mode for this run (as demo_mode: true)")  # fmt: skip
+    parser.add_argument("--label", type=str, default=None,
+                        help="name this run in the metrics (scripts/report.py --label ...), "
+                        "e.g. rehearsal-1")  # fmt: skip
     return parser
 
 
@@ -83,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
+    if args.demo:
+        settings = apply_demo(settings.model_copy(update={"demo_mode": True}))
     install_redaction(settings.secret_values())
     statuses = report_providers(settings)
     print("LLM providers:\n" + format_provider_report(statuses))
@@ -129,7 +138,13 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
     from grace.core.state import AppState
     from grace.feedback.earcons import create_earcons
     from grace.input.gestures import build_gesture_loop
-    from grace.metrics.log import MetricsLog, NullMetrics, session_path
+    from grace.metrics.log import (
+        InteractionLog,
+        MetricsLog,
+        NullMetrics,
+        machine_info,
+        session_path,
+    )
     from grace.runtime import Runtime
 
     rt = settings.runtime
@@ -143,6 +158,19 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         MetricsLog(session_path(), secrets=settings.secret_values())
         if rt.metrics
         else NullMetrics()
+    )
+    interactions = InteractionLog(metrics, keep_text=rt.metrics_text) if rt.metrics else None
+    metrics.write(
+        "session_start",
+        label=getattr(args, "label", None),
+        demo_mode=settings.demo_mode,
+        dry_run=bool(args.dry_run),
+        inference_threads=settings.inference.threads,
+        stt_engine=settings.stt.engine,
+        language=settings.language,
+        cursor_speed=settings.demo.cursor_speed if settings.demo_mode else None,
+        providers=list(enabled),
+        **machine_info(),
     )
     # Notification reader (S09): its hooks are filled in once speech exists (below). Reading
     # notifications changes nothing on the PC, so --dry-run reads the real ones too.
@@ -182,7 +210,7 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
     if not args.no_voice:
         agent, voice, tts, voice_lines = _build_voice(
             settings, args, state, bus, metrics, earcons, registry, executor, runtime_ref, heard,
-            replied,
+            replied, interactions,
         )  # fmt: skip
     if voice is None and rt.mic_on_at_start:
         state.update(mic_on=False)
@@ -199,9 +227,12 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         gate=agent.gate if agent is not None else None,
         earcons=earcons,
         metrics=metrics,
+        interactions=interactions,
         stop_speech=tts.stop if tts is not None else None,
     )
     runtime_ref.append(runtime)
+    if settings.demo_mode and settings.demo.warm_up:
+        _warm_gestures_in_background(settings, metrics)
 
     hotkeys = _start_hotkeys(settings, runtime)
     quit_now = threading.Event()
@@ -248,6 +279,10 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         notifications.status = "off: turned off in settings.yaml (notifications.enabled)"
 
     mode = "DRY RUN (nothing on the PC changes)" if args.dry_run else "LIVE"
+    if settings.demo_mode:
+        demo = settings.demo
+        apps = ", ".join(settings.notifications.allow_apps) or "every app"
+        mode += f", DEMO MODE (notifications from {apps}; cursor {demo.cursor_speed})"
     hk = settings.hotkeys
     for line in voice_lines:
         print(f"Voice: {line}")
@@ -274,6 +309,28 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         notifications.stop()
         _shutdown(hotkeys, voice, gestures, executor, bus, runtime, metrics, overlay, tts, started)
     return 0
+
+
+def _warm_gestures_in_background(settings: Settings, metrics: Any) -> None:
+    """Demo mode: load MediaPipe Hands now (no camera) so the first Ctrl+Alt+G is quick."""
+
+    def warm() -> None:
+        from grace.input.gestures.tracker import warm_hand_model
+
+        gs = settings.gestures
+        try:
+            seconds = warm_hand_model(
+                model_complexity=gs.model_complexity,
+                min_detection_confidence=gs.min_detection_confidence,
+                min_tracking_confidence=gs.min_tracking_confidence,
+            )
+        except Exception as exc:  # noqa: BLE001 - best effort; gestures still load on demand
+            log.warning("demo warm-up: hand model failed to load: %s", exc)
+            return
+        metrics.write("warm_up", what="hand_model", ms=round(seconds * 1000))
+        print(f"Demo warm-up: hand model ready in {seconds:.1f} s")
+
+    threading.Thread(target=warm, name="grace-warmup", daemon=True).start()
 
 
 def _hook_notifications(
@@ -315,6 +372,7 @@ def _build_voice(
     runtime_ref: list[Any],
     heard: Any,
     replied: Any,
+    interactions: Any = None,
 ) -> tuple[Any, Any, Any, list[str]]:
     """(agent, voice worker or None, tts, description lines). Voice that can't start (models
     missing) leaves GRACE running with gestures and hotkeys, and says why."""
@@ -377,6 +435,7 @@ def _build_voice(
         on_exit=lambda: runtime_ref[0].request_quit("voice"),
         on_cue=earcons.play,  # done / not understood / confirmation needed
         on_pending=lambda label: state.update(confirm=label or ""),  # chip: CONFIRM ...?
+        on_outcome=interactions.voice_done if interactions is not None else lambda o: None,
     )
     extras.notify = agent._say  # "Searching the web." while a slow tool runs
 
@@ -388,6 +447,14 @@ def _build_voice(
     def on_stt(utt: Any, final: Any) -> None:
         fields = stt_event_fields(utt, final)
         metrics.write("stt", **fields)
+        if interactions is not None and utt.kind != "wake_check":
+            interactions.voice_heard(
+                utt.id,
+                vad_s=utt.hangover_s if utt.end_reason == "silence" else None,
+                stt_s=(final.t_final - utt.eos_t) if utt.eos_t else None,
+                engine=final.engine,
+                eos_t=utt.eos_t,
+            )
         if fields["eos_to_final_ms"] is not None:
             log.info(
                 "stt %s: %.0f ms after end of speech (%s)",
@@ -402,6 +469,11 @@ def _build_voice(
         listening=lambda on: state.update(listening=on),
         wake=on_wake,
         stt_result=on_stt,
+        command_start=(
+            (lambda utt: interactions.voice_start(utt.id))
+            if interactions is not None
+            else (lambda utt: None)
+        ),
         problem=replied,
         is_dictation=lambda: agent.mode == "dictation",
         is_muted=tts.is_speaking,
@@ -430,6 +502,14 @@ def _start_hotkeys(settings: Settings, runtime: Any) -> Any:
     return HotkeyManager(settings.hotkeys, runtime.handlers(), backend).start()
 
 
+def _tick(hotkeys: Any, runtime: Any) -> None:
+    """Every TICK_MS: expire stale hotkey latches, write finished gesture rows (metrics)."""
+    if hotkeys is not None:
+        hotkeys.expire_stale()
+    if runtime.interactions is not None:
+        runtime.interactions.flush()
+
+
 def _run_qt(
     app: Any, overlay: Any, runtime: Any, hotkeys: Any, cpu_s: float, seconds: float
 ) -> None:
@@ -437,7 +517,7 @@ def _run_qt(
 
     overlay.show()
     tick = QTimer()
-    tick.timeout.connect(lambda: hotkeys.expire_stale() if hotkeys is not None else None)
+    tick.timeout.connect(lambda: _tick(hotkeys, runtime))
     tick.start(TICK_MS)
     cpu = QTimer()
     cpu.timeout.connect(runtime.sample_cpu)
@@ -455,8 +535,7 @@ def _run_headless(
     try:
         while not quit_now.wait(TICK_MS / 1000):
             now = time.monotonic()
-            if hotkeys is not None:
-                hotkeys.expire_stale()
+            _tick(hotkeys, runtime)
             if now - last_cpu >= cpu_s:
                 runtime.sample_cpu()
                 last_cpu = now
@@ -488,6 +567,8 @@ def _shutdown(
     gestures.stop()  # releases a held drag, closes the camera
     executor.stop()  # runs what is queued (a pending mouse_up), then stops
     runtime.sample_cpu()
+    if runtime.interactions is not None:
+        runtime.interactions.close()  # the gesture still in progress
     minutes = (time.monotonic() - started) / 60
     summary = f"ran {minutes:.1f} min; {runtime.summary()}"
     metrics.write("session_end", minutes=round(minutes, 2), summary=summary)
