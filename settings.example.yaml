@@ -9,9 +9,19 @@
 # Speech language. en = English (offline STT). hi / auto need a cloud or Whisper STT (Phase 2).
 language: en
 
-# Demo mode (S10). It does not change the LLM router: the router is cloud-only (Groq, Gemini,
-# OpenRouter); fixed commands, gestures and hotkeys work without network either way.
+# Demo mode (S10; also: python -m grace --demo). Speech to text uses the local engine first
+# (needs: uv sync --extra stt-local and scripts/fetch_models.py --stt-local), the models are
+# loaded and run once at start, only the demo app's notifications are announced, and the cursor
+# uses the preset below. It does not change the LLM router: the router is cloud-only (Groq,
+# Gemini, OpenRouter); fixed commands, gestures and hotkeys work without network either way.
+# Before the demo: uv run python scripts/demo_check.py (docs/demo_script.md).
 demo_mode: false
+demo:
+  # Only these apps' notifications are announced; scripts/show_toast.py posts as
+  # "Windows PowerShell". [] = keep notifications.allow_apps.
+  notification_apps: ["Windows PowerShell"]
+  cursor_speed: medium   # slow (steady, big movements) | medium (the gestures: values) | fast
+  warm_up: true          # load + run the local models once at start, so the first command is fast
 
 # Global hotkeys (the PRIMARY toggles; voice equivalents are never relied on).
 # Format: modifiers and key joined with "+", lower case, e.g. ctrl+alt+m. Must all be different.
@@ -36,6 +46,8 @@ runtime:
   history_turns: 10           # dialogue turns kept for the history panel (Ctrl+Alt+H)
   earcons: true               # short tones: toggles, listening, done, not understood, confirm?
   metrics: true               # JSONL events in logs/metrics/ (toggles, actions, CPU, marked wrong)
+  metrics_text: true          # log what was said with each command (scripts/report.py accuracy);
+                              # dictation and "type ..." text are never logged
   cpu_sample_s: 60.0          # how often CPU use is logged
 
 ui:

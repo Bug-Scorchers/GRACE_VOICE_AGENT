@@ -111,6 +111,9 @@ class RuntimeSettings(_Section):
     history_turns: int = Field(10, ge=1, le=50)
     earcons: bool = True
     metrics: bool = True  # JSONL rows in logs/metrics/ (git-ignored)
+    # S10: log what was said with each command (for the accuracy report). Dictation and "type ..."
+    # commands are never logged as text either way.
+    metrics_text: bool = True
     cpu_sample_s: float = Field(60.0, ge=5.0, le=3600.0)
 
 
@@ -435,6 +438,27 @@ class NotificationSettings(_Section):
     ocr_window_title: str = Field("New notification", min_length=1)
 
 
+# Demo cursor presets (S10): (active_box_margin, cursor_min_cutoff, cursor_beta). A larger margin
+# maps a smaller box of the camera frame to the whole screen: the cursor moves faster.
+CURSOR_PRESETS: dict[str, tuple[float, float, float]] = {
+    "slow": (0.10, 0.7, 6.0),  # big hand movements, very steady: small targets on a projector
+    "medium": (0.15, 1.0, 10.0),  # the gestures: defaults
+    "fast": (0.22, 1.0, 15.0),  # small hand movements reach the screen edges
+}
+
+
+class DemoSettings(_Section):
+    """What ``demo_mode: true`` (or ``python -m grace --demo``) changes (S10). The LLM router
+    is not changed (cloud only, docs/PLAN.md section 6); speech to text prefers the local engine.
+    """
+
+    # Only these apps' notifications are announced (replaces notifications.allow_apps).
+    # scripts/show_toast.py posts as "Windows PowerShell". Empty = keep notifications.allow_apps.
+    notification_apps: list[str] = Field(default_factory=lambda: ["Windows PowerShell"])
+    cursor_speed: Literal["slow", "medium", "fast"] = "medium"  # CURSOR_PRESETS
+    warm_up: bool = True  # load and run the local models once at start (first command is fast)
+
+
 class RouterSettings(_Section):
     """grace/intent/router.py: the LLM fallback for anything the fixed grammar doesn't parse."""
 
@@ -506,7 +530,8 @@ class ProviderStatus:
 
 class Settings(_Section):
     language: Literal["en", "hi", "auto"] = "en"
-    demo_mode: bool = False  # S10 demo mode; does not change the LLM router (cloud only)
+    demo_mode: bool = False  # S10 demo mode (see DemoSettings); does not change the LLM router
+    demo: DemoSettings = Field(default_factory=DemoSettings)
     hotkeys: HotkeySettings = Field(default_factory=HotkeySettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     ui: UiSettings = Field(default_factory=UiSettings)
@@ -651,7 +676,27 @@ def load_settings(
         settings = Settings.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(_format_validation_error(exc, settings_path.name)) from None
-    return settings.model_copy(update={"keys": read_api_keys(env_path, environ)})
+    settings = settings.model_copy(update={"keys": read_api_keys(env_path, environ)})
+    return apply_demo(settings)
+
+
+def apply_demo(settings: Settings) -> Settings:
+    """The settings demo mode runs with (unchanged when ``demo_mode`` is off). Pure and
+    idempotent: notifications only from ``demo.notification_apps``, the cursor preset
+    ``demo.cursor_speed``. Speech to text reads ``demo_mode`` itself (local engine first)."""
+    if not settings.demo_mode:
+        return settings
+    demo = settings.demo
+    updates: dict[str, Any] = {}
+    if demo.notification_apps:
+        updates["notifications"] = settings.notifications.model_copy(
+            update={"allow_apps": list(demo.notification_apps)}
+        )
+    margin, cutoff, beta = CURSOR_PRESETS[demo.cursor_speed]
+    updates["gestures"] = settings.gestures.model_copy(
+        update={"active_box_margin": margin, "cursor_min_cutoff": cutoff, "cursor_beta": beta}
+    )
+    return settings.model_copy(update=updates)
 
 
 # ---------------------------------------------------------------- reporting
