@@ -86,7 +86,10 @@ Statuses: `Pending` (wanted, not scheduled) · `Planned (SNN)` (scheduled for a 
   - New router tools are executed by our code. The model only emits calls; add the executor
     to `Extras` and a single-action tool in `grace/intent/tools.py`.
   - Registry actions named `notifications.*` (S09) appear in the `notifications` tool group
-    automatically; don't add a separate tool.
+    automatically; don't add a separate tool. S09 did: `notifications.read / last / mute /
+    unmute` in `grace/actions/notifications.py`; their replies (notification text) are kept
+    out of `grace/intent/dialogue.py` (`legacy_voice.PRIVATE_REPLY_INTENTS`), so no provider
+    receives them.
   - Every cloud call goes through `grace/core/quota.py` (`allow` before, `record` after) and
     has a timeout. There is exactly one governor: S06b extended it with audio-second counters
     (`audio_s=`, per minute / hour / day) instead of building `grace/input/stt/budget.py`. Pass

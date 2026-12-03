@@ -61,6 +61,8 @@ groups:
   take: [take, capture, grab]
   screenshot: [screenshot, screen shot, screen capture, screengrab, screen grab]
   analyze: [analyze, analyse]
+  notifications: [notifications, notification, alerts]
+  fresh: [new, latest, recent]
 
 # Fixed whole phrases -> intent (no arguments). Checked before the rules in grammar.py.
 phrases:
@@ -92,6 +94,15 @@ phrases:
   apps.close_window: ["close {det?} window"]
   apps.close_tab: ["close {det?} tab", "close {det?} browser tab"]
   screen.screenshot: ["{take?} {article?} {screenshot}", "{take} {det?} screen"]
+  # Notifications (S09). "mute notifications [for an hour]" is a rule in grammar.py.
+  notifications.read: ["read {det?} {fresh?} notifications", "read out {det?} {fresh?} notifications",
+                       "{query} {det?} {fresh?} notifications", "what are {det?} notifications",
+                       "any {fresh?} notifications", "do i have any {fresh?} notifications"]
+  notifications.last: [what was that, what was that notification,
+                       "repeat {det?} last notification", "read {det?} last notification",
+                       "what was {det?} last notification"]
+  notifications.unmute: ["{unmute} {det?} notifications", "turn on {det?} notifications",
+                         "turn {det?} notifications back on", "turn {det?} notifications on"]
 
 # Named keyboard shortcuts -> input.hotkey. `keys` use the names in grace/actions/input_ctl.py.
 shortcuts:

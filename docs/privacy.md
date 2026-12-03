@@ -25,7 +25,8 @@ their own provider, and they never appear in logs, metrics or error messages.
 | Image generation ("draw a picture of ...") | Cloudflare Workers AI (FLUX.1 schnell) | Only the image prompt, after a local filter (refused prompts never leave the PC) | Only when the LLM calls `generate_image` |
 | Hand gestures (camera) | Nobody | Nothing: MediaPipe runs on this PC; there is no preview window and no frames are stored | While gestures are on (Ctrl+Alt+G) |
 | Text to speech | Nobody | Nothing (Windows SAPI) | Always |
-| Metrics (`logs/metrics/*.jsonl`) | Nobody | Timings, engine names and counts. No transcript text, no typed text | When `runtime.metrics` is on |
+| Notification reader (S09) | Nobody | Nothing: notifications are read on this PC (Windows notification access, or Tesseract OCR of the pop-up). Their text is never logged and never added to the conversation sent with free-form requests | While `notifications.enabled` is on |
+| Metrics (`logs/metrics/*.jsonl`) | Nobody | Timings, engine names and counts. No transcript text, no typed text, no notification text (app name and verdict only, unless `notifications.log_notification_text`) | When `runtime.metrics` is on |
 
 Provider terms apply to what they receive. Gemini's free tier may use inputs to improve Google's
 models, which is one reason screen text never goes to Gemini. Groq, OpenRouter, Tavily and

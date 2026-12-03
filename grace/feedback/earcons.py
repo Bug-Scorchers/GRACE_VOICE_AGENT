@@ -5,6 +5,7 @@
     voice loop   listening (wake word heard: say the command), done (a spoken command ran),
                  not_understood (no command matched and the assistant could not help),
                  confirm_needed (a risky action waits for "yes" / Ctrl+Alt+Y), error
+    notifications notification (a Windows notification is about to be read out)
 
 Each tone is under a quarter of a second, so it never delays speech much.
 
@@ -38,6 +39,7 @@ TONES: dict[str, tuple[tuple[int, int], ...]] = {
     "confirm": ((880, 50), (880, 50)),
     "marked": ((520, 60), (520, 60), (520, 60)),
     "error": ((220, 180),),
+    "notification": ((1568, 60), (1319, 60), (1568, 90)),  # high chime: a message arrived
 }
 MAX_PENDING = 2
 

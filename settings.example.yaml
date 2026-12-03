@@ -230,3 +230,24 @@ search:
   max_results: 3
   timeout_s: 8.0
   credits_per_month: 1000  # the free allowance; 0 = no limit
+
+notifications:
+  # Windows notifications read aloud (S09): "WhatsApp: Rahul says, are you coming?"
+  # Say "read my notifications", "what was that", "mute notifications for an hour",
+  # "unmute notifications". Ones already in Action Center when GRACE starts are not announced.
+  enabled: true
+  source: auto            # auto: Windows notification access, else OCR of the pop-ups;
+                          # listener / ocr: only that one (ocr: to test the fallback)
+  poll_s: 1.0             # unpackaged apps get no change event, so GRACE asks every poll_s
+  announce: true          # false: read them only when asked
+  allow_apps: []          # e.g. [WhatsApp, Outlook]; empty = every app (exact names, any case)
+  mute_apps: []           # never announced or read, e.g. [Lenovo Vantage]
+  quiet_hours: null       # e.g. {start: "22:00", end: "07:00"} (quote the times); asking works
+  max_age_s: 120.0        # older notifications (after sleep) are not announced
+  max_chars: 200          # longest message text spoken per notification
+  read_count: 5           # "read my notifications": this many, newest first
+  mute_minutes: 60        # "mute notifications" without a duration
+  defer_max_s: 15.0       # hold an announcement this long while you are talking to GRACE
+  respect_focus: true     # Windows Focus / do not disturb on: nothing is announced
+  log_notification_text: false  # privacy: true writes message text to the console log + metrics
+  ocr_window_title: New notification  # Windows' pop-up window title in your display language

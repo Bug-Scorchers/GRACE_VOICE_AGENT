@@ -2,7 +2,7 @@
 
 > Source of truth for anyone (human or coding agent) working on this repo.
 > Coding agents: read this file fully before starting any session.
-> Last updated: 2026-11-29
+> Last updated: 2026-12-03
 
 ## 1. What GRACE is
 
@@ -146,7 +146,7 @@ docs/     PLAN.md, wakeword.md, demo_script.md, results/
 | Web search | Tavily (REST, pinned httpx), our own `web_search` tool | Free 1,000 credits/month, no card (docs/results/search.md) |
 | Gestures | `mediapipe` + `opencv-python` | Real-time on CPU |
 | Volume / brightness | `pycaw` + `comtypes`; `screen-brightness-control` | Exact control; replaces WMI/key hacks |
-| Notifications | `winsdk` UserNotificationListener | Real toast data, no OCR |
+| Notifications | `winsdk` UserNotificationListener (1.0.0b10, MIT); Tesseract OCR of the pop-up only when access is denied | Real toast data; polled every 1 s (no change event for unpackaged apps) |
 | UI automation | `pywinauto` (UIA) — stretch | Click/read controls by name |
 | TTS | `pyttsx3` (SAPI); optional `piper-tts` | Instant, free |
 | Tests / lint | `pytest`, `pytest-mock`, `pytest-qt`, `pytest-timeout`, `ruff` | Fast feedback; hardware tests marked |
@@ -199,6 +199,17 @@ Router behaviour: 3 s timeout (Gemini 6 s: its free-tier tail); HTTP 429/error �
 → one retry → next provider → "please rephrase". Keep system prompt + tool list byte-identical
 across calls (provider prompt caches). Expose 8–10 grouped tools, not one per command. Demo mode
 does not change the router.
+
+**Done in S09 (2026-12-03): notification reader.** `grace/actions/notifications.py`: a
+`NotificationCenter` thread polls winsdk's `UserNotificationListener` every `notifications.poll_s`
+(1 s; the change event fails with "Element not found" for unpackaged apps), dedupes by id and
+announces new ones (earcon + subtitle + TTS). Ones already in Action Center at start are history.
+Filters: app allow / mute lists, "mute notifications for ...", quiet hours, Windows Focus, age.
+Access denied -> overlay explanation + OCR fallback on the pop-up window ("New notification",
+found with FindWindow while uncloaked; the card is cropped by colour) with the existing
+ScreenReader Tesseract code. Registry actions `notifications.read / last / mute / unmute` (the
+router's `notifications` tool group). Notification text is never logged (unless
+`log_notification_text`) and never kept in the LLM dialogue. Results: docs/results/notifications.md.
 
 ## 7. Gesture map (default; editable in settings.yaml)
 

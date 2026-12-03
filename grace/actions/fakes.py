@@ -118,6 +118,39 @@ class FakeScreenshot:
 
 
 @dataclass
+class FakeNotificationSource:
+    """grace.actions.notifications source: ``items`` is what Action Center holds now."""
+
+    name: str = "listener"
+    snapshot: bool = True
+    access_result: str = "allowed"
+    items: list = field(default_factory=list)  # list[Notice], oldest first
+    focus: bool = False
+    error: Exception | None = None  # raised by the next fetch, then cleared
+    fetches: int = 0
+    closed: bool = False
+
+    def access(self) -> str:
+        return self.access_result
+
+    def fetch(self) -> list:
+        self.fetches += 1
+        if self.error is not None:
+            error, self.error = self.error, None
+            raise error
+        items = list(self.items)
+        if not self.snapshot:  # like OCR: only what is new, once
+            self.items.clear()
+        return items
+
+    def focus_on(self) -> bool:
+        return self.focus
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@dataclass
 class FakeBackends:
     volume: FakeVolume = field(default_factory=FakeVolume)
     brightness: FakeBrightness = field(default_factory=FakeBrightness)
@@ -126,3 +159,4 @@ class FakeBackends:
     clipboard: FakeClipboard = field(default_factory=FakeClipboard)
     launcher: FakeLauncher = field(default_factory=FakeLauncher)
     screenshots: FakeScreenshot = field(default_factory=FakeScreenshot)
+    notifications: FakeNotificationSource = field(default_factory=FakeNotificationSource)

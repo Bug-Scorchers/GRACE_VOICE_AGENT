@@ -75,6 +75,8 @@ IMPORTS: tuple[tuple[str, str, bool], ...] = (
     ("grace.input.audio", "grace (audio + VAD)", False),
     ("grace.input.stt", "grace (speech to text)", False),
     ("grace.input.voice", "grace (voice pipeline)", False),
+    ("winsdk.windows.ui.notifications.management", "winsdk", True),
+    ("grace.actions.notifications", "grace (notification reader)", False),
 )
 
 
@@ -817,6 +819,62 @@ def check_tts(settings_path: Path | None = None, env_path: Path | None = None) -
     return results
 
 
+# ---------------------------------------------------------------- notifications (M8)
+
+
+def check_notifications(
+    settings_path: Path | None = None, env_path: Path | None = None, status: int | None = None
+) -> Result:
+    """Windows notification access (read only: GRACE itself asks on its first start).
+    ``status`` overrides the Windows answer in tests: 0 unspecified, 1 allowed, 2 denied."""
+    settings = _load_settings_quietly(settings_path, env_path)
+    if settings is None:
+        return Result("notifications", NOT_CONFIGURED, "settings.yaml invalid (see above)")
+    s = settings.notifications
+    if not s.enabled:
+        return Result("notifications", NOT_CONFIGURED, "off (notifications.enabled: false)")
+    if status is None:
+        if not IS_WINDOWS:
+            return Result("notifications", NOT_CONFIGURED, "Windows only")
+        try:
+            from winsdk.windows.ui.notifications.management import UserNotificationListener
+        except ImportError:
+            return Result("notifications", WARN, "winsdk missing (uv sync); OCR fallback only")
+        listener = UserNotificationListener.current
+        status = int(listener.get_access_status()) if listener is not None else 2
+    rules = []
+    if s.allow_apps:
+        rules.append(f"only {', '.join(s.allow_apps)}")
+    if s.mute_apps:
+        rules.append(f"muted: {', '.join(s.mute_apps)}")
+    if s.quiet_hours is not None:
+        q = s.quiet_hours
+        rules.append(f"quiet {q.start.strftime('%H:%M')}-{q.end.strftime('%H:%M')}")
+    if not s.announce:
+        rules.append("announcing off (read on request)")
+    if s.log_notification_text:
+        rules.append("WARNING: log_notification_text is on")
+    extra = f"; {'; '.join(rules)}" if rules else ""
+    if status == 1:
+        how = (
+            "OCR fallback forced (source: ocr)"
+            if s.source == "ocr"
+            else f"polls every {s.poll_s:g} s"
+        )
+        return Result("notifications", PASS, f"access allowed; {how}{extra}")
+    fallback = "OCR of pop-ups" if s.source != "listener" else "nothing (source: listener)"
+    if status == 0:
+        return Result(
+            "notifications", WARN, f"not asked yet: GRACE asks Windows on its first start{extra}"
+        )
+    return Result(
+        "notifications",
+        WARN,
+        "access denied: Settings > Privacy & security > Notifications > 'Allow apps to access "
+        f"your notifications'; meanwhile: {fallback}{extra}",
+    )
+
+
 # ---------------------------------------------------------------- runner
 
 
@@ -839,6 +897,7 @@ def run_checks(hardware: bool = True, network: bool = True) -> list[Result]:
         check_wakeword,
         check_stt,
         check_tts,
+        check_notifications,
     ]
     if hardware:
         checks += [

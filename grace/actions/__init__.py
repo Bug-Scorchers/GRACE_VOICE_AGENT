@@ -13,6 +13,11 @@ from grace.actions.input_ctl import (
     PyperclipClipboard,
     register_input_actions,
 )
+from grace.actions.notifications import (
+    NotificationCenter,
+    WinsdkSource,
+    register_notification_actions,
+)
 from grace.actions.registry import (
     ActionRegistry,
     ActionResult,
@@ -52,9 +57,14 @@ def create_registry(
     launcher: Launcher | None = None,
     screenshots: ScreenshotBackend | None = None,
     screenshot_dir: Path = DEFAULT_SCREENSHOT_DIR,
+    notifications: NotificationCenter | None = None,
     **input_options: Any,
 ) -> ActionRegistry:
-    """Registry with every M2 action. Missing backends default to the real Windows ones."""
+    """Registry with every action. Missing backends default to the real Windows ones.
+
+    ``notifications``: the app's NotificationCenter (it polls on its own thread once started);
+    the default is an idle one, so the notifications.* actions always exist.
+    """
     keyboard_mouse = keyboard_mouse or PyAutoGuiInput()
     registry = ActionRegistry()
     register_system_actions(
@@ -68,6 +78,7 @@ def create_registry(
     register_screen_actions(
         registry, screenshots or PyAutoGuiScreenshot(), screenshot_dir, opener=launcher
     )
+    register_notification_actions(registry, notifications or NotificationCenter(WinsdkSource()))
     return registry
 
 
@@ -84,6 +95,7 @@ def create_fake_registry(backends: Any = None, **kwargs: Any) -> tuple[ActionReg
         clipboard=b.clipboard,
         launcher=b.launcher,
         screenshots=b.screenshots,
+        notifications=kwargs.pop("notifications", None) or NotificationCenter(b.notifications),
         copy_wait_s=0.0,
         **kwargs,
     )

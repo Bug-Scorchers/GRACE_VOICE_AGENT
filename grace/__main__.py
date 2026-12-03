@@ -124,6 +124,7 @@ def _create_qt_app(enabled: bool) -> Any:
 def run(settings: Settings, args: argparse.Namespace) -> int:
     from grace.actions import create_fake_registry, create_registry
     from grace.actions.executor import ActionExecutor
+    from grace.actions.notifications import NotificationHooks, build_center
     from grace.core.bus import HEARD, PARTIAL, QUIT, REPLY, STATE, WAKE, EventBus, qt_bridge
     from grace.core.state import AppState
     from grace.feedback.earcons import create_earcons
@@ -143,13 +144,17 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         if rt.metrics
         else NullMetrics()
     )
+    # Notification reader (S09): its hooks are filled in once speech exists (below). Reading
+    # notifications changes nothing on the PC, so --dry-run reads the real ones too.
+    notification_hooks = NotificationHooks()
+    notifications = build_center(settings, notification_hooks)
     if args.dry_run:
-        registry, _ = create_fake_registry()
+        registry, _ = create_fake_registry(notifications=notifications)
         screen = (1920, 1080)
     else:
         from grace.actions.input_ctl import primary_screen_size
 
-        registry = create_registry()
+        registry = create_registry(notifications=notifications)
         screen = primary_screen_size()
 
     runtime_ref: list[Runtime] = []  # the executor and gesture callbacks need the runtime
@@ -183,6 +188,7 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         state.update(mic_on=False)
     if voice is not None:
         state.update(wake_mode=voice.pipeline.wake_mode)  # the chip's "Wake armed / heard"
+    _hook_notifications(notification_hooks, state, earcons, tts, metrics, replied)
 
     runtime = Runtime(
         state=state,
@@ -236,6 +242,10 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         voice.start()
     if rt.gestures_on_at_start or args.gestures:
         runtime.set_gestures(True)
+    if settings.notifications.enabled:
+        notifications.start()  # asks Windows for access on first run, then polls
+    else:
+        notifications.status = "off: turned off in settings.yaml (notifications.enabled)"
 
     mode = "DRY RUN (nothing on the PC changes)" if args.dry_run else "LIVE"
     hk = settings.hotkeys
@@ -261,8 +271,36 @@ def run(settings: Settings, args: argparse.Namespace) -> int:
         else:
             _run_headless(quit_now, runtime, hotkeys, rt.cpu_sample_s, args.seconds)
     finally:
+        notifications.stop()
         _shutdown(hotkeys, voice, gestures, executor, bus, runtime, metrics, overlay, tts, started)
     return 0
+
+
+def _hook_notifications(
+    hooks: Any, state: Any, earcons: Any, tts: Any, metrics: Any, replied: Any
+) -> None:
+    """New notification -> earcon + subtitle + speech. The text is never printed or logged
+    (grace/actions/notifications.py logs the app name only, unless log_notification_text)."""
+
+    def announce(notice: Any, text: str) -> None:
+        earcons.play("notification")
+        replied(text)  # subtitle + history panel
+        # Speaking during dictation would mute the mic mid-sentence: subtitle only.
+        if tts is not None and state.mode != "dictation":
+            tts.speak_async(text)
+
+    def explain(text: str) -> None:
+        print(f"Notifications: {text}")
+        replied(text)  # overlay only: no speech for a settings hint
+
+    def busy() -> bool:  # hold announcements while the user is talking to GRACE
+        snap = state.snapshot()
+        return snap.listening or snap.ptt_active
+
+    hooks.announce = announce
+    hooks.explain = explain
+    hooks.busy = busy
+    hooks.event = metrics.write
 
 
 def _build_voice(
