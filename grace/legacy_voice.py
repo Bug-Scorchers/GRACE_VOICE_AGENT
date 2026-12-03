@@ -28,6 +28,7 @@ from grace.intent.dialogue import READ_BEFORE_SET, Dialogue, is_undo_phrase, res
 from grace.intent.grammar import Grammar, default_grammar
 from grace.intent.router import REPHRASE, spoken
 from grace.intent.types import Intent
+from grace.metrics.log import VoiceOutcome
 
 # Punctuation is only dropped together with a trailing "execute": "type Hello!" keeps its "!".
 _EXECUTE_RE = re.compile(
@@ -109,6 +110,7 @@ class GraceVoiceAgent:
         on_exit: Callable[[], None] | None = None,
         on_cue: Callable[[str], None] = _noop,
         on_pending: Callable[[str | None], None] = _noop,
+        on_outcome: Callable[[VoiceOutcome], None] = _noop,
     ) -> None:
         """Hardware-backed parts (tts, screen_reader, registry) can be injected; tests pass fakes.
         Anything not injected is created for real. ``router`` (grace.intent.router.Router)
@@ -119,6 +121,8 @@ class GraceVoiceAgent:
         follow-up window). ``on_cue(name)`` plays an earcon (grace.feedback.earcons): "done"
         once per command whose actions ran, "not_understood", "confirm_needed", "error".
         ``on_pending(label | None)``: a risky action started / stopped waiting for confirmation.
+        ``on_outcome(VoiceOutcome)``: once per handled transcript (S10 metrics): route, intents,
+        LLM provider, success, and how long deciding and running took.
         """
         if tts is None:
             from grace.config import TtsSettings
@@ -152,6 +156,15 @@ class GraceVoiceAgent:
         self._cued: list[str] | None = None  # earcons played during the current command
         self._results: list[bool] = []  # ok of each registry action in the current command
         self._private = False  # the current command's replies must not enter the dialogue
+        self._on_outcome = on_outcome
+        # Per-command metrics (S10), reset by _process_command / _process_dictation.
+        self._route_kind = "grammar"
+        self._intent_names: list[str] = []
+        self._provider: str | None = None
+        self._route_ok: bool | None = None
+        self._t_start = 0.0
+        self._t_intent: float | None = None
+        self._action_s = 0.0
         self._on_heard = on_heard
         self._on_reply = on_reply
         self._on_mode = on_mode
@@ -231,6 +244,47 @@ class GraceVoiceAgent:
         self._say("Okay, starting a new conversation.")
 
     # -- command routing ------------------------------------------------------------------------
+    # -- metrics (S10) ---------------------------------------------------------------------------
+    def _begin_outcome(self, route: str) -> None:
+        self._route_kind, self._intent_names, self._provider = route, [], None
+        self._route_ok, self._t_intent, self._action_s = None, None, 0.0
+        self._t_start = time.perf_counter()
+
+    def _decided(self, route: str) -> None:
+        """The intents are known (grammar / follow-up matched, or the router answered)."""
+        self._route_kind = route
+        if self._t_intent is None:
+            self._t_intent = time.perf_counter()
+
+    def _emit_outcome(self, text: str, mode: str, crashed: bool) -> None:
+        if self._t_intent is None:
+            self._t_intent = time.perf_counter()
+        if crashed:
+            ok: bool | None = False
+        elif self._results:
+            ok = all(self._results) and self._route_ok is not False
+        elif self._route_ok is not None:
+            ok = self._route_ok
+        else:
+            ok = bool(self._intent_names)  # app handlers (help, dictation...) count as done
+        outcome = VoiceOutcome(
+            text=text,
+            mode=mode,
+            route=self._route_kind,
+            intents=tuple(self._intent_names),
+            provider=self._provider,
+            ok=ok,
+            intent_s=self._t_intent - self._t_start,
+            action_s=self._action_s,
+        )
+        try:
+            self._on_outcome(outcome)
+        except Exception:  # noqa: BLE001 - metrics must never break a command
+            import logging
+
+            logging.getLogger(__name__).exception("voice outcome hook failed")
+
+    # -- command routing ------------------------------------------------------------------------
     def _process_command(self, command: str) -> Any:
         """Grammar -> follow-up -> router; the exchange is remembered for the next request."""
         print(f"Processing command: '{command}'")
@@ -238,14 +292,19 @@ class GraceVoiceAgent:
         text = strip_execute_word(command)
         self._replies, self._cued, self._results = [], [], []
         self._private = False
+        self._begin_outcome("grammar")
+        crashed = True
         try:
-            return self._route(text)
+            result = self._route(text)
+            crashed = False
+            return result
         finally:
             replies, self._replies = self._replies, None
             cued, self._cued = self._cued, None
             self.dialogue.add(text, PRIVATE_REPLY if self._private else " ".join(replies))
             if not cued and self._results:  # one tone per command, never on top of another
                 self._on_cue("done" if any(self._results) else "error")
+            self._emit_outcome(text, "command", crashed)
 
     def _route(self, text: str) -> Any:
         intent = self.grammar.parse(text)
@@ -259,20 +318,29 @@ class GraceVoiceAgent:
                 steps=self.grammar.steps,
                 scroll=self.grammar.scroll,
             )
-            intent = followup or intent
+            if followup is not None:
+                intent = followup
+                self._decided("followup")
         if intent is None:
             return self._ask_router(text)
+        self._decided(self._route_kind)
         return self._handle_intent(intent)
 
     def _ask_router(self, text: str) -> Any:
         """Unmatched speech -> LLM router -> validated intents (risky ones via the gate)."""
         if self.gate.pending is not None:
             self.gate.cancel()  # anything else abandons a pending risky action
+        self._route_kind = "router"
         if self.router is None:
+            self._decided("router")
+            self._route_ok = False
             self._cue("not_understood")
             self._say("I'm not sure how to help with that.")
             return None
         result = self.router.route(text, self.dialogue)
+        self._decided("router")
+        self._provider = result.provider
+        self._route_ok = result.ok
         if not result.intents:
             if not result.ok:
                 self._cue("not_understood" if result.reply == REPHRASE else "error")
@@ -287,6 +355,14 @@ class GraceVoiceAgent:
         return result
 
     def _handle_intent(self, intent: Intent) -> Any:
+        self._intent_names.append(intent.name)
+        started = time.perf_counter()
+        try:
+            return self._run_intent(intent)
+        finally:
+            self._action_s += time.perf_counter() - started
+
+    def _run_intent(self, intent: Intent) -> Any:
         print(f"Intent: {intent.name} {intent.args}")
         handler = self._app_handlers.get(intent.name)
         arg_handler = self._arg_handlers.get(intent.name)
@@ -323,16 +399,30 @@ class GraceVoiceAgent:
 
         Sentences after the first get a leading space so they don't run together.
         """
+        self._results = []
+        self._begin_outcome("dictation")
         intent = self.grammar.parse(text)
-        if intent is not None and intent.name == "app.dictation_stop":
-            self._handle_stop_dictation()
-            return
-        typed = f" {text}" if self._dictated else text
-        result = self.registry.execute("input.type", {"text": typed})
-        if result.ok:
-            self._dictated = True
-        else:
-            self._say(result.message)
+        crashed = True
+        try:
+            if intent is not None and intent.name == "app.dictation_stop":
+                self._decided("grammar")
+                self._handle_intent(intent)
+                crashed = False
+                return
+            self._decided("dictation")
+            self._intent_names.append("input.type")
+            started = time.perf_counter()
+            typed = f" {text}" if self._dictated else text
+            result = self.registry.execute("input.type", {"text": typed})
+            self._action_s += time.perf_counter() - started
+            self._results.append(result.ok)
+            if result.ok:
+                self._dictated = True
+            else:
+                self._say(result.message)
+            crashed = False
+        finally:
+            self._emit_outcome(text, "dictation", crashed)
 
     # -- app-level handlers ---------------------------------------------------------------------
     def _handle_dictate_command(self) -> None:

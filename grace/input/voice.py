@@ -766,6 +766,9 @@ class VoiceHooks:
     listening: Callable[[bool], None] = lambda on: None  # status chip
     wake: Callable[[float | None], None] = lambda score: None  # earcon, metrics
     stt_result: Callable[[Utterance, Final], None] = lambda u, f: None  # metrics
+    # The intent thread is about to run ``command`` for this utterance (S10 metrics: joins the
+    # STT stage to what the command did).
+    command_start: Callable[[Utterance], None] = lambda u: None
     problem: Callable[[str], None] = lambda why: None  # mic or STT unavailable
     # "Voice: cloud" / "Voice: local mode (offline)" / "Voice offline: ..." and the first-run
     # privacy notice. None = shown through ``problem`` (the subtitle bar).
@@ -824,6 +827,10 @@ def build_voice_worker(
     def on_command(utt: Utterance, text: str) -> None:
         def run() -> None:
             if utt.gen == pipeline_ref[0].gen:  # mic off / panic since: drop it
+                try:
+                    hooks.command_start(utt)
+                except Exception:  # noqa: BLE001 - metrics must never drop the command
+                    log.exception("voice hook command_start failed")
                 hooks.command(text)
 
         intents.submit(run)
