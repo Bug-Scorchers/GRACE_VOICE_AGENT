@@ -37,7 +37,10 @@ Statuses: `Pending` (wanted, not scheduled) · `Planned (SNN)` (scheduled for a 
     it does not add a new window type.
   - Controls call `Runtime` methods, never state or workers directly, so hotkey, button and voice
     share one code path. Runtime methods that a user can trigger take `source`
-    (`hotkey` | `button` | `voice`) so S10 can report which route is used.
+    (`hotkey` | `button` | `voice`) so S10 can report which route is used. S10 did: a button
+    click is an `interaction` row with modality `button`, a hotkey one with `hotkey`; a voice
+    toggle is part of the voice command's row (`grace/runtime.py` `_pressed`). A new
+    user-triggerable Runtime method calls `_pressed(name, t, source)` to be counted.
   - The overlay must stay usable with `--no-overlay` and without PySide6; nothing outside
     `grace/ui/` may import Qt.
   - Positions are computed from the primary screen's available area, so S08 (polish) can move or

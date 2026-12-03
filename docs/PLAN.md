@@ -211,6 +211,22 @@ ScreenReader Tesseract code. Registry actions `notifications.read / last / mute 
 router's `notifications` tool group). Notification text is never logged (unless
 `log_notification_text`) and never kept in the LLM dialogue. Results: docs/results/notifications.md.
 
+**Done in S10 (2026-12-03): metrics, demo mode, rehearsal.** `grace/metrics/log.py`
+`InteractionLog` writes one `interaction` row per voice command (heard text, intents, route
+grammar / followup / router, LLM provider, STT engine, latency of vad / stt / intent / action /
+total, success), gesture activation (name, actions, executor latency) and hotkey / button press.
+Ctrl+Alt+X writes `marked_wrong` naming the last voice command or gesture by id. A
+`session_start` row records the CPU name, `inference.threads`, demo mode and `--label`.
+`scripts/report.py` -> `docs/results/report.md` (accuracy, median / p90 per modality, gesture,
+STT engine, route / provider). Demo mode (`demo_mode` / `--demo`, settings `demo:`):
+STT local engine first (as before), local models warmed at start (Moonshine / faster-whisper
+over silence, MediaPipe Hands on a blank frame, no camera), notifications only from
+`demo.notification_apps`, cursor preset `demo.cursor_speed`; the router is unchanged.
+`scripts/demo_check.py` is the < 60 s preflight. The prompt's "llama-server ping" is a ping of
+the cloud providers (model list, no quota), since there is no local LLM. Command text is logged
+by default (`runtime.metrics_text`); dictation and typed text never are. Demo run:
+`docs/demo_script.md`.
+
 ## 7. Gesture map (default; editable in settings.yaml)
 
 | Pose | Action |

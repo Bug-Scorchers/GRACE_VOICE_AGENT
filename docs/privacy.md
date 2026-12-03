@@ -26,7 +26,8 @@ their own provider, and they never appear in logs, metrics or error messages.
 | Hand gestures (camera) | Nobody | Nothing: MediaPipe runs on this PC; there is no preview window and no frames are stored | While gestures are on (Ctrl+Alt+G) |
 | Text to speech | Nobody | Nothing (Windows SAPI) | Always |
 | Notification reader (S09) | Nobody | Nothing: notifications are read on this PC (Windows notification access, or Tesseract OCR of the pop-up). Their text is never logged and never added to the conversation sent with free-form requests | While `notifications.enabled` is on |
-| Metrics (`logs/metrics/*.jsonl`) | Nobody | Timings, engine names and counts. No transcript text, no typed text, no notification text (app name and verdict only, unless `notifications.log_notification_text`) | When `runtime.metrics` is on |
+| Metrics (`logs/metrics/*.jsonl`, git-ignored) | Nobody | Timings, engine and intent names, counts, success, the CPU name and thread count. Since S10 also **what was said for each command**, so `scripts/report.py` can list the ones that went wrong. Never logged: dictated text, the text of "type ..." commands, notification text (app name and verdict only, unless `notifications.log_notification_text`), host or user names. `runtime.metrics_text: false` keeps every transcript out | When `runtime.metrics` is on |
+| Results report (`docs/results/report.md`, committed) | Whoever reads the repo | Totals and latencies, plus the commands that failed or were marked wrong (Ctrl+Alt+X) in the runs it was built from, with what was said | Only when someone runs `scripts/report.py` |
 
 Provider terms apply to what they receive. Gemini's free tier may use inputs to improve Google's
 models, which is one reason screen text never goes to Gemini. Groq, OpenRouter, Tavily and

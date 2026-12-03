@@ -110,6 +110,7 @@ uv run python -m grace               # same as: uv run python main.py
 uv run python -m grace --gestures    # start with gesture control on
 uv run python -m grace --dry-run     # fake OS backends: nothing on the PC changes
 uv run python -m grace --no-voice    # gestures + hotkeys only
+uv run python -m grace --demo --label rehearsal-1  # demo mode; name the run in the metrics
 ```
 
 | Hotkey | What it does |
@@ -120,7 +121,7 @@ uv run python -m grace --no-voice    # gestures + hotkeys only
 | `Ctrl+Alt+Q` | Panic stop: mic and gestures off, mouse buttons released; GRACE keeps running |
 | `Ctrl+Alt+Y` | Confirm a pending risky action (shutdown, restart, sleep) |
 | `Ctrl+Alt+H` | Show / hide the conversation history panel |
-| `Ctrl+Alt+X` | Mark the last action as wrong (written to `logs/metrics/`) |
+| `Ctrl+Alt+X` | Mark the last voice command or gesture as wrong (written to `logs/metrics/`; counted in the report) |
 
 A round microphone button sits left of the status chip: click it to switch the mic on or off
 (green = on, red slash = off, amber ring = listening for a command: after the wake word, or
@@ -296,6 +297,26 @@ Center when GRACE starts are not announced, but "read my notifications" includes
   metrics (unless `notifications.log_notification_text: true`), and it is never kept in the
   conversation that goes to the cloud assistant. Everything runs on this PC.
 - **Try it:** with GRACE running, `uv run python scripts/show_toast.py` shows a test notification.
+
+### Demo mode, metrics and the results report
+
+- **Demo mode** (`demo_mode: true` in `settings.yaml`, or `--demo`): speech to text uses the
+  local engine first, so it works offline (install it once: `uv sync --extra stt-local` and
+  `uv run python scripts/fetch_models.py --stt-local`). The models are loaded and run once at
+  start. Only `demo.notification_apps` are announced (default: the test toast from
+  `scripts/show_toast.py`), and the cursor uses `demo.cursor_speed` (`slow` / `medium` /
+  `fast`). The LLM router does not change.
+- **Preflight:** `uv run python scripts/demo_check.py` checks the demo settings, thread count
+  for this CPU, mains power, mic level (you speak for 3 s), camera with one hand-tracking frame,
+  a speech-to-text round trip on a test recording, the doctor, and a ping of each cloud provider.
+  It takes about 20-60 s and must end with **GREEN**.
+- **Metrics:** every voice command, gesture and hotkey press is a row in `logs/metrics/` with its
+  intent, provider, success and latency per stage (VAD, STT, intent, action).
+  `Ctrl+Alt+X` marks the last one wrong.
+- **Report:** `uv run python scripts/report.py --label rehearsal` writes
+  `docs/results/report.md`. It has accuracy and median / p90 latency per modality, per gesture,
+  per speech-to-text engine and per LLM provider, and the machine and thread count of each run.
+- **The demo itself:** `docs/demo_script.md` lists each step and what the overlay must show.
 
 ### Follow-ups (offline)
 
