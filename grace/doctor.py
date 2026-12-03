@@ -875,6 +875,54 @@ def check_notifications(
     )
 
 
+# ---------------------------------------------------------------- demo mode + metrics (M9)
+
+
+def check_demo(settings_path: Path | None = None, env_path: Path | None = None) -> Result:
+    """What demo mode changes, and whether it can run offline (scripts/demo_check.py does the
+    full preflight)."""
+    from grace.input.stt import moonshine_installed, whisper_installed
+
+    settings = _load_settings_quietly(settings_path, env_path)
+    if settings is None:
+        return Result("demo mode", NOT_CONFIGURED, "settings.yaml invalid (see above)")
+    if not settings.demo_mode:
+        return Result(
+            "demo mode", NOT_CONFIGURED, "off (demo_mode: false; or python -m grace --demo)"
+        )
+    d = settings.demo
+    apps = ", ".join(settings.notifications.allow_apps) or "every app"
+    detail = f"on: notifications from {apps}; cursor {d.cursor_speed}; warm-up {d.warm_up}"
+    if not (moonshine_installed() or whisper_installed()):
+        return Result(
+            "demo mode", WARN, f"{detail}; no local STT installed (uv sync --extra stt-local)"
+        )
+    return Result("demo mode", PASS, detail)
+
+
+def check_metrics(settings_path: Path | None = None, env_path: Path | None = None) -> Result:
+    """The metrics log (scripts/report.py reads it) can be written; text logging setting."""
+    from grace.metrics.log import DEFAULT_DIR
+
+    settings = _load_settings_quietly(settings_path, env_path)
+    if settings is None:
+        return Result("metrics", NOT_CONFIGURED, "settings.yaml invalid (see above)")
+    if not settings.runtime.metrics:
+        return Result("metrics", NOT_CONFIGURED, "off (runtime.metrics: false): no report.md data")
+    try:
+        DEFAULT_DIR.mkdir(parents=True, exist_ok=True)
+        probe = DEFAULT_DIR / ".doctor-probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as exc:
+        return Result("metrics", FAIL, f"cannot write {DEFAULT_DIR}: {exc}")
+    sessions = len(list(DEFAULT_DIR.glob("session-*.jsonl")))
+    text = "with" if settings.runtime.metrics_text else "without"
+    return Result(
+        "metrics", PASS, f"logs/metrics writable, {sessions} sessions; {text} command text"
+    )
+
+
 # ---------------------------------------------------------------- runner
 
 
@@ -898,6 +946,8 @@ def run_checks(hardware: bool = True, network: bool = True) -> list[Result]:
         check_stt,
         check_tts,
         check_notifications,
+        check_demo,
+        check_metrics,
     ]
     if hardware:
         checks += [
