@@ -13,7 +13,10 @@ state, wakes a worker or queues work, and returns (well under the 200 ms toggle 
                     stopped. The app stays alive; turn things back on with the hotkeys.
     confirm         runs the pending risky action (confirmation gate)
     history         shows / hides the history panel
-    mark wrong      logs the last action as wrong (metrics)
+    mark wrong      logs the last voice command or gesture as wrong (metrics; S10 report)
+
+Every hotkey / button press, every gesture activation and every action result also goes to the
+optional ``InteractionLog`` (grace/metrics/log.py), which writes the S10 ``interaction`` rows.
 """
 
 from __future__ import annotations
@@ -32,11 +35,11 @@ from grace.core.state import AppState
 from grace.feedback.earcons import Earcons, SilentEarcons
 from grace.input.hotkeys import PTT_RELEASE
 from grace.intent.types import Intent
-from grace.metrics.log import Metrics, NullMetrics
+from grace.metrics.log import QUIET_ACTIONS, InteractionLog, Metrics, NullMetrics
 
 log = logging.getLogger(__name__)
 
-QUIET_ACTIONS = frozenset({"input.move_to"})  # too frequent for metrics / "last action"
+__all__ = ["QUIET_ACTIONS", "CpuMeter", "LastAction", "Runtime"]  # QUIET_ACTIONS: old importers
 
 
 class GestureSwitch(Protocol):
@@ -57,6 +60,8 @@ class Executor(Protocol):
     def submit(self, intent: Intent) -> None: ...
 
     def clear_pending(self) -> int: ...
+
+    # ActionExecutor also has ``last_submit_t`` (read with getattr: fakes may not).
 
 
 class Gate(Protocol):
@@ -119,6 +124,7 @@ class Runtime:
         gate: Gate | None = None,
         earcons: Earcons | None = None,
         metrics: Metrics | None = None,
+        interactions: InteractionLog | None = None,
         stop_speech: Callable[[], None] | None = None,
         spawn: Callable[[Callable[[], Any], str], None] = _run_in_thread,
         clock: Callable[[], float] = time.monotonic,
@@ -132,6 +138,7 @@ class Runtime:
         self.gate = gate
         self.earcons = earcons or SilentEarcons()
         self.metrics = metrics or NullMetrics()
+        self.interactions = interactions
         self._stop_speech = stop_speech
         self._spawn = spawn
         self._clock = clock
@@ -156,10 +163,22 @@ class Runtime:
         except Exception:  # noqa: BLE001
             log.debug("stopping speech failed", exc_info=True)
 
-    def _toggled(self, what: str, on: bool, source: str) -> None:
+    def _toggled(self, what: str, on: bool, source: str, t: float | None = None) -> None:
         self.earcons.play("on" if on else "off")
         self.metrics.write("toggle", what=what, on=on, source=source)
+        self._pressed(f"{what}_{'on' if on else 'off'}", t, source)
         log.info("%s %s (%s)", what, "on" if on else "off", source)
+
+    def _pressed(self, name: str, t: float | None, source: str = "hotkey") -> None:
+        """One ``interaction`` row for a hotkey / button press (voice toggles are logged as the
+        voice command they came from). ``t``: when the key went down (runtime clock)."""
+        if self.interactions is None or source not in ("hotkey", "button"):
+            return
+        handler_s = self._clock() - t if t is not None else None
+        try:
+            self.interactions.hotkey(name, source=source, handler_s=handler_s)
+        except Exception:  # noqa: BLE001 - metrics never break a hotkey
+            log.exception("metrics: hotkey row failed")
 
     # ------------------------------------------------------------------ hotkey handlers
     def handlers(self) -> dict[str, Callable[[float], None]]:
@@ -183,7 +202,7 @@ class Runtime:
             if not on:
                 self.voice.cancel()
             self.voice.wake()
-        self._toggled("mic", on, source)
+        self._toggled("mic", on, source, t)
 
     def toggle_mic(self, t: float | None = None, source: str = "hotkey") -> None:
         self.set_mic(not self.state.mic_on, t, source)
@@ -193,7 +212,7 @@ class Runtime:
             return
         if self.gestures is not None:
             self.gestures.set_enabled(on)
-        self._toggled("gestures", on, source)
+        self._toggled("gestures", on, source, t)
 
     def toggle_gestures(self, t: float | None = None, source: str = "hotkey") -> None:
         self.set_gestures(not self.state.gesture_on, t, source)
@@ -205,6 +224,7 @@ class Runtime:
             self.voice.request_ptt()
         self.earcons.play("ptt_start")
         self.metrics.write("ptt", down=True)
+        self._pressed("push_to_talk", t)
 
     def ptt_release(self, t: float | None = None) -> None:
         if not self.state.update(t, ptt_active=False):
@@ -229,38 +249,56 @@ class Runtime:
         self.metrics.write("panic", dropped=dropped)
         log.warning("PANIC STOP: mic and gestures off, mouse released")
         self.say("Stopped. Mic and gestures are off.")
+        self._pressed("panic_stop", t)
 
     def confirm(self, t: float | None = None) -> None:
         gate = self.gate
         if gate is None or gate.pending is None:
             self.say("There's nothing to confirm.")
+            self._pressed("confirm", t)
             return
         self.earcons.play("confirm")
         # gate.confirm runs the action and waits for it: never on the keyboard hook thread.
         self._spawn(gate.confirm, "grace-confirm")
+        self._pressed("confirm", t)
 
     def toggle_history(self, t: float | None = None) -> None:
         self.state.toggle("history_visible", cause_t=t)
+        self._pressed("history", t)
 
     def mark_wrong(self, t: float | None = None) -> None:
+        """Ctrl+Alt+X: one ``marked_wrong`` row naming the last voice command or gesture
+        (``interaction``: its id in the interaction rows) and the last action that ran."""
         with self._lock:
             last = self.last_action
-        if last is None:
+        target = self.interactions.last_markable() if self.interactions is not None else None
+        if last is None and target is None:
             self.say("No action to mark yet.")
             return
-        self.metrics.write(
-            "marked_wrong",
-            action=last.name,
-            source=last.source,
-            ok=last.ok,
-            age_s=round(self._clock() - last.t, 2),
-        )
+        fields: dict[str, Any] = {}
+        what = last.name if last is not None else ""
+        if target is not None:
+            marked, age_s = target
+            fields.update(
+                interaction=marked.id,
+                modality=marked.modality,
+                what=marked.what,
+                age_s=round(age_s, 2),
+            )
+            what = marked.what
+        if last is not None:
+            fields.update(action=last.name, source=last.source, ok=last.ok)
+            fields.setdefault("age_s", round(self._clock() - last.t, 2))
+        self.metrics.write("marked_wrong", **fields)
         self.earcons.play("marked")
-        self.say(f"Marked {last.name} as wrong.")
+        self.say(f"Marked {what} as wrong.")
 
     # ------------------------------------------------------------------ worker callbacks
     def on_action(self, intent: Intent, result: ActionResult) -> None:
         """Executor result callback (executor thread)."""
+        if intent.source == "gesture" and self.interactions is not None:
+            submitted = getattr(self.executor, "last_submit_t", None)
+            self.interactions.gesture_result(intent.name, result.ok, submitted)
         if intent.name in QUIET_ACTIONS:
             return
         with self._lock:
@@ -274,6 +312,8 @@ class Runtime:
     def on_gesture(self, name: str) -> None:
         """Gesture loop callback (camera thread): the name for the status chip."""
         self.state.update(gesture=name)
+        if self.interactions is not None:
+            self.interactions.gesture_changed(name)
 
     def on_toggle_shown(self, changed: frozenset[str], latency_ms: float) -> None:
         """Overlay callback: a hotkey-caused change reached the screen after ``latency_ms``."""
