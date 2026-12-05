@@ -15,19 +15,6 @@ GRACE (General-purpose Responsive Assistant for Computer Environment) is an AI-p
 
 > Project plan and roadmap: [docs/PLAN.md](docs/PLAN.md) (source of truth).
 
-> [!WARNING]
-> **Leaked keys: revoke them.** Earlier commits of this repository contained a Google Gemini API
-> key, a Stability AI key and a Hugging Face token in plain text (`main.py`, `screen_reader.py`,
-> `test_screen_reader.py`, `voice_agent.py`). They are gone from the current code but **remain in
-> git history**, so anyone with a clone can read them. Whoever owns those accounts MUST revoke
-> them (Google AI Studio → API keys; Stability AI → account keys; Hugging Face → Settings → Access
-> Tokens) and create new ones in `.env`. Removing a key from the code does not un-leak it.
->
-> History has deliberately **not** been rewritten. Purging it (e.g. with
-> [`git filter-repo`](https://github.com/newren/git-filter-repo) `--replace-text`) changes every
-> commit hash and needs every collaborator to re-clone, so it is a team decision (see
-> docs/PLAN.md §11). Revoking the keys is required either way; purging alone is not enough.
-
 ## Requirements
 
 - Windows 10/11, 64-bit
